@@ -1,0 +1,98 @@
+@property --tint {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ff3388;
+}
+:root {
+  --pink: #ff217c;
+  --cyan: #54e4ff;
+  --yellow: #ffe952;
+  --danger: #ff4747;
+  --ink: #141314;
+  --display: 'Bricolage Grotesque Variable', sans-serif;
+}
+.glass {
+  border: 1px solid #ffffffab;
+  background:
+    radial-gradient(95px 35px at var(--shine-x, 23%) 0, #ffffffdb, transparent),
+    linear-gradient(155deg, #ffffff66, transparent 55%, #fff3),
+    color-mix(in srgb, var(--tint) var(--strength, 26%), #ffffff59);
+  backdrop-filter: blur(18px) saturate(155%);
+  box-shadow:
+    inset 0 2px 3px #fffc,
+    inset 0 -3px 6px #0001,
+    0 2px 6px #20102312,
+    0 0 0 1px #0000000e;
+  transition:
+    --tint 0.3s,
+    scale 0.45s cubic-bezier(0.2, 1.9, 0.4, 1),
+    translate 0.25s;
+}
+button.glass:hover:enabled {
+  translate: 0 -2px;
+}
+button.glass:active:enabled {
+  scale: 0.93 0.88;
+  translate: 0 1px;
+  transition-duration: 80ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.glass,
+  button.glass:hover:enabled,
+  button.glass:active:enabled {
+    transition: none;
+    translate: none;
+    scale: none;
+  }
+}
+
+/* Keep the highlights beneath content and inside the rounded glass edge. */
+button.glass {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+button.glass::before,
+button.glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.2s;
+  z-index: -1;
+}
+button.glass::before {
+  background:
+    radial-gradient(
+      ellipse 112px 88px at var(--shine-x, 50%) var(--shine-y, 45%),
+      #ffffffbd,
+      transparent
+    ),
+    linear-gradient(113deg, transparent 25%, #ffffff5c 41%, #fff2 45%, transparent 58%)
+      calc(var(--shine-x, 50%) - 150px) 0 / 350px 100% no-repeat;
+}
+button.glass::after {
+  background:
+    radial-gradient(
+      ellipse 120px 9px at var(--shine-x, 50%) 1px,
+      white 15%,
+      #fffd 35%,
+      transparent
+    ),
+    radial-gradient(ellipse 110px 18px at var(--shine-x, 50%) 100%, #fffc, transparent);
+  box-shadow:
+    inset 0 0 0 2px #ffffff91,
+    inset 0 0 14px #ffffffa8;
+}
+button.glass:is(:hover, :focus-visible, :active):enabled::before,
+button.glass:is(:hover, :focus-visible, :active):enabled::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  button.glass::before,
+  button.glass::after {
+    transition: none;
+  }
+}

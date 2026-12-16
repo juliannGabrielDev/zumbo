@@ -1,0 +1,33 @@
+:root {
+  --motion-fast: 150ms;
+  --motion-normal: 250ms;
+  --motion-slow: 400ms;
+  --motion-emphasis: 600ms;
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bounce: cubic-bezier(0.22, 1.7, 0.44, 1);
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45);
+}
+.sr-only {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.depart {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+  interactivity: inert;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .depart {
+    animation: z-out 180ms var(--ease-exit) both;
+  }
+}
+@keyframes z-out {
+  to {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
