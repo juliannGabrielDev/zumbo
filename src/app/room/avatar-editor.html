@@ -1,0 +1,62 @@
+<button
+  zGlass
+  class="edit"
+  aria-label="Editar mi avatar"
+  aria-haspopup="dialog"
+  [disabled]="!connected()"
+  (click)="open()"
+>
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="m4 15 12-12q1-1 2 0l3 3q1 1 0 2L9 20l-6 1zM14 5l5 5M4 15l5 5" />
+  </svg>
+</button>
+<dialog #editor aria-labelledby="editor-title" (close)="release()">
+  <div class="light">
+    <button class="close" aria-label="Cancelar edición" (click)="editor.close()">×</button>
+    <h2 id="editor-title">Tu <em>avatar</em></h2>
+    <canvas #canvas aria-hidden="true" (webglcontextlost)="ready.set(false)"></canvas>
+    @if (!ready()) {
+      <z-pixel-buddy [avatar]="draft()" />
+    }
+  </div>
+  <div class="controls">
+    <fieldset>
+      <legend>Personaje</legend>
+      <div class="choices">
+        @for (id of ids; track id) {
+          <button
+            [attr.aria-label]="characters[id]"
+            [title]="characters[id]"
+            [attr.aria-pressed]="draft().character === id"
+            (click)="choose({ character: id })"
+          >
+            <z-pixel-buddy [avatar]="{ character: id, accessory: 'none' }" />
+          </button>
+        }
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Accesorio</legend>
+      <div class="choices">
+        @for (item of items; track item) {
+          <button
+            [attr.aria-label]="accessories[item]"
+            [title]="accessories[item]"
+            [attr.aria-pressed]="draft().accessory === item"
+            (click)="choose({ accessory: item })"
+          >
+            @if (item === 'none') {
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M6 6l12 12" />
+              </svg>
+            } @else {
+              <z-pixel-buddy [avatar]="{ character: draft().character, accessory: item }" />
+            }
+          </button>
+        }
+      </div>
+    </fieldset>
+    <button zGlass class="save" [disabled]="!connected()" (click)="save()">Guardar avatar</button>
+  </div>
+</dialog>

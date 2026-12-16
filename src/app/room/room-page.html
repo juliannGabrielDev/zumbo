@@ -1,0 +1,275 @@
+<main class="page">
+  <z-topbar>
+    @if (room()) {
+      @if (isHost()) {
+        <button
+          zGlass
+          type="button"
+          class="leave-button close"
+          (click)="requestCloseRoom()"
+          [disabled]="connectionStatus() !== 'CONNECTED'"
+        >
+          Cerrar sala
+        </button>
+      }
+      <button zGlass type="button" class="leave-button" (click)="leaveRoom()">Salir</button>
+    }
+  </z-topbar>
+
+  <div class="toast-stack">
+    @if (room(); as currentRoom) {
+      @if (!currentRoom.hostConnected) {
+        <p
+          zGlass
+          class="toast toast-warning"
+          role="status"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot" aria-hidden="true"></i>
+          <span>El anfitrión se desconectó.</span>
+          @if (hostRemainingText(); as remaining) {
+            <span class="toast-meta">Expira en {{ remaining }}</span>
+          }
+        </p>
+      }
+
+      @if (connectionStatus() === 'RECONNECTING') {
+        <p
+          zGlass
+          class="toast toast-warning"
+          role="status"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot is-pulse" aria-hidden="true"></i>
+          <span>Reconectando…</span>
+        </p>
+      } @else if (connectionStatus() === 'FAILED') {
+        <div
+          zGlass
+          class="toast toast-danger"
+          role="alert"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot" aria-hidden="true"></i>
+          <span>Conexión perdida.</span>
+          <button zGlass type="button" class="toast-action" (click)="retryReconnect()">
+            Reintentar
+          </button>
+        </div>
+      } @else if (sessionRestored()) {
+        <p
+          zGlass
+          class="toast toast-restored"
+          role="status"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <svg class="toast-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Sesión recuperada.</span>
+        </p>
+      }
+    } @else {
+      @if (connectionStatus() === 'FAILED') {
+        <div
+          zGlass
+          class="toast toast-danger"
+          role="alert"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot" aria-hidden="true"></i>
+          <span>Conexión perdida.</span>
+          <button zGlass type="button" class="toast-action" (click)="retryReconnect()">
+            Reintentar
+          </button>
+        </div>
+      } @else if (connectionStatus() === 'RECONNECTING') {
+        <p
+          zGlass
+          class="toast toast-warning"
+          role="status"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot is-pulse" aria-hidden="true"></i>
+          <span>Reconectando…</span>
+        </p>
+      } @else if (!error()) {
+        <p
+          zGlass
+          class="toast toast-info"
+          role="status"
+          animate.enter="toast-enter"
+          animate.leave="toast-leave"
+        >
+          <i class="toast-dot is-pulse" aria-hidden="true"></i>
+          <span>Conectando a la sala…</span>
+        </p>
+      }
+    }
+
+    @if (error(); as message) {
+      <div
+        zGlass
+        class="toast toast-danger"
+        role="alert"
+        animate.enter="toast-enter"
+        animate.leave="toast-leave"
+      >
+        <i class="toast-dot" aria-hidden="true"></i>
+        <span>{{ message }}</span>
+        <button
+          zGlass
+          type="button"
+          class="toast-dismiss"
+          aria-label="Cerrar aviso"
+          (click)="clearError()"
+        >
+          ×
+        </button>
+      </div>
+    }
+  </div>
+
+  @if (room(); as currentRoom) {
+    <section class="lobby" aria-labelledby="lobby-title">
+      <div class="lobby-heading" [class.sr-only]="currentRoom.status !== 'WAITING'">
+        <h1 id="lobby-title">
+          @if (currentRoom.status === 'WAITING') {
+            Sala de <em>espera</em>
+          } @else {
+            ¡A jugar!
+          }
+        </h1>
+        <span class="status-pill"><i></i>{{ isHost() ? 'Anfitrión' : 'Jugador' }}</span>
+      </div>
+
+      @if (currentRoom.status === 'WAITING') {
+        <div class="room-grid">
+          <app-invite [pin]="currentRoom.pin" />
+          <article class="players-card" zLobbyMotion>
+            <div class="players-heading">
+              <h2>Jugadores</h2>
+              <span zGlass role="status" aria-atomic="true"
+                >{{ playerCount() }} / {{ currentRoom.maxPlayers }}</span
+              >
+            </div>
+            @if (players().length) {
+              <ul
+                class="player-list"
+                aria-label="Jugadores en la sala"
+                [attr.tabindex]="players().length > 5 ? 0 : null"
+              >
+                @for (player of players(); track player.id) {
+                  <li
+                    zGlass
+                    [attr.data-seat]="player.id"
+                    animate.leave="exit-player"
+                    [class.is-disconnected]="!player.connected"
+                  >
+                    <i aria-hidden="true" class="burst"></i
+                    ><z-pixel-buddy [name]="player.nickname" [avatar]="player.avatar" />
+                    <span class="player-name">
+                      {{ player.nickname }}
+                      @if (player.id === currentPlayerId()) {
+                        <small>Tú</small>
+                      }
+                      @if (!player.connected) {
+                        <small>Desconectado</small>
+                      }
+                    </span>
+                    @if (player.id === currentPlayerId()) {
+                      <app-avatar-editor [player]="player" />
+                    } @else if (isHost()) {
+                      <button
+                        class="kick-button"
+                        type="button"
+                        (click)="kickPlayer(player.id)"
+                        [disabled]="connectionStatus() !== 'CONNECTED'"
+                        [attr.aria-label]="'Expulsar a ' + player.nickname"
+                      >
+                        ×
+                      </button>
+                    }
+                  </li>
+                }
+              </ul>
+            } @else {
+              <div class="empty-players">
+                <z-pixel-buddy name="Zumbo" />
+                <h3>¿Quién llega primero?</h3>
+                <p>Comparte el enlace o el PIN para invitar a tus amigos.</p>
+              </div>
+            }
+            @if (isHost()) {
+              <button
+                zGlass
+                class="primary-button start-button"
+                (click)="startGame()"
+                [disabled]="playerCount() === 0 || connectionStatus() !== 'CONNECTED'"
+              >
+                Iniciar partida <span aria-hidden="true">▶</span>
+              </button>
+            } @else {
+              <p zGlass class="waiting-note">Esperando a que el anfitrión inicie la partida…</p>
+            }
+          </article>
+        </div>
+      } @else {
+        @if (currentRoom.status === 'FINISHED') {
+          <app-podium />
+        } @else {
+          <app-game-preview />
+          @if (isHost()) {
+            <app-game-host />
+          } @else {
+            <app-game-player />
+          }
+        }
+      }
+    </section>
+  } @else {
+    <section class="lobby" aria-busy="true"></section>
+  }
+
+  <dialog
+    #closeDialog
+    zGlass
+    class="close-modal"
+    aria-labelledby="close-room-title"
+    aria-describedby="close-room-desc"
+  >
+    <button
+      zGlass
+      type="button"
+      class="close-modal-dismiss"
+      aria-label="Cerrar"
+      (click)="cancelCloseRoom()"
+    >
+      ×
+    </button>
+    <h2 id="close-room-title" class="close-modal-title">¿Cerrar la sala?</h2>
+    <p id="close-room-desc" class="close-modal-copy">
+      Se cerrará definitivamente para todos los participantes y no podrán volver a conectarse.
+    </p>
+    <div class="close-modal-actions">
+      <button zGlass type="button" class="close-modal-cancel" (click)="cancelCloseRoom()">
+        Cancelar
+      </button>
+      <button
+        zGlass
+        type="button"
+        class="close-modal-confirm"
+        (click)="confirmCloseRoom()"
+        [disabled]="connectionStatus() !== 'CONNECTED'"
+      >
+        Confirmar cierre
+      </button>
+    </div>
+  </dialog>
+</main>

@@ -1,0 +1,62 @@
+<section aria-labelledby="podium-title" aria-live="polite">
+  <div class="finish">Partida finalizada</div>
+  <h2 id="podium-title">El <em>podio</em></h2>
+  <div class="arena" [class.trio]="winners().length === 3">
+    <div class="show">
+      <canvas #canvas aria-hidden="true" (webglcontextlost)="ready.set(false)"></canvas>
+      <div class="columns">
+        @for (player of winners(); track player.id) {
+          <div
+            class="slot"
+            [style.height.%]="player.rank === 1 ? 43 : player.rank === 2 ? 32 : 23"
+            [class.fallback]="!ready()"
+            [attr.data-rank]="player.rank"
+          >
+            @if (!ready()) {
+              <z-pixel-buddy [avatar]="player.avatar" [name]="player.nickname" />
+            }
+            <span aria-hidden="true">{{ player.rank }}</span>
+          </div>
+        }
+      </div>
+    </div>
+    <ol class="names">
+      @for (player of winners(); track player.id) {
+        <li
+          [value]="player.rank"
+          [attr.aria-label]="
+            'Posición ' + player.rank + ', ' + player.nickname + ', ' + player.score + ' puntos'
+          "
+        >
+          <bdi>{{ player.nickname }}</bdi>
+          <span>{{ player.score }} pts</span>
+        </li>
+      }
+    </ol>
+  </div>
+  @if (game.currentPlayer(); as me) {
+    <p>
+      Tu posición <b>#{{ me.rank }}</b> · {{ me.score }} pts
+    </p>
+  }
+  @if (ready()) {
+    <button zGlass class="replay" (click)="replay()">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7" /></svg>Más
+      confeti
+    </button>
+  }
+  @if (others().length) {
+    <details>
+      <summary>Clasificación completa</summary>
+      @for (player of ranking(); track player.id) {
+        <div class="row">
+          <b>#{{ player.rank }}</b
+          ><z-pixel-buddy [name]="player.nickname" [avatar]="player.avatar" /><bdi>{{
+            player.nickname
+          }}</bdi
+          ><strong>{{ player.score }} pts</strong>
+        </div>
+      }
+    </details>
+  }
+</section>

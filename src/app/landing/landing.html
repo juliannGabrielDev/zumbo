@@ -1,0 +1,103 @@
+<z-topbar>
+  <button zGlass class="help" (click)="open(help)">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M9.5 9a2.55 2.55 0 1 1 4 2.1Q12 12 12 13.5m0 3v.1" /></svg
+    >Cómo jugar
+  </button>
+</z-topbar>
+<main>
+  <app-arcade (start)="open(entry, true)" />
+  <div class="grid">
+    <div class="copy">
+      <h1>Que gane el<br />que <em>más sabe.</em></h1>
+      <p>Trivia en tiempo real con amigos. Sin registro.</p>
+    </div>
+    <button zGlass class="action create" [disabled]="rooms.loading()" (click)="create()">
+      <svg class="icon" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="3" y="4" width="26" height="18" rx="4" />
+        <path d="M16 9v8m-4-4h8m-4 9v6m-6 0h12" />
+      </svg>
+      <span class="arrow" aria-hidden="true"
+        ><svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg
+      ></span>
+      {{ rooms.loading() && !joining() ? 'Creando…' : 'Crear sala' }}
+    </button>
+    <button zGlass class="action enter" [disabled]="rooms.loading()" (click)="open(entry, true)">
+      <svg class="icon" viewBox="0 0 32 32" aria-hidden="true">
+        <path
+          d="M11 7h10q6 0 7 7l2 9q0 6-5 4l-5-5h-8l-5 5q-5 2-5-4l2-9q1-7 7-7zM8 15h6m-3-3v6m9-2h.2m3-3h.2"
+        />
+      </svg>
+      <span class="arrow" aria-hidden="true"
+        ><svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg
+      ></span>
+      Unirme con PIN
+    </button>
+  </div>
+  @if (rooms.connectionStatus() === 'RECONNECTING') {
+    <p role="status">Reconectando…</p>
+  }
+  @if (rooms.error() && !joining()) {
+    <p role="alert">{{ rooms.error() }}</p>
+  }
+</main>
+<dialog #help aria-labelledby="instructions" zGlass>
+  <button zGlass class="close" aria-label="Cerrar" (click)="help.close()">×</button>
+  <h2 id="instructions">Cómo jugar</h2>
+  <ol>
+    <li>Crea una sala y comparte el PIN de seis dígitos.</li>
+    <li>Para unirte, ingresa el PIN y tu apodo desde tu celular o computadora.</li>
+    <li>Cuando todos estén en la sala, el anfitrión inicia la partida.</li>
+  </ol>
+  <button zGlass class="submit" (click)="help.close()">Entendido</button>
+</dialog>
+<dialog
+  #entry
+  zGlass
+  aria-labelledby="join-title"
+  (close)="joining.set(false); rooms.clearError()"
+  (cancel)="rooms.loading() ? $event.preventDefault() : null"
+  [class.failed]="rooms.error()"
+>
+  <button
+    zGlass
+    class="close"
+    aria-label="Cerrar"
+    [disabled]="rooms.loading()"
+    (click)="entry.close()"
+  >
+    ×
+  </button>
+  <h2 id="join-title">Unirme con PIN</h2>
+  <form (submit)="$event.preventDefault(); join(pin.value, nick.value)">
+    <label for="pin">PIN de la sala</label>
+    <input
+      #pin
+      autofocus
+      id="pin"
+      inputmode="numeric"
+      pattern="[0-9]{6}"
+      maxlength="6"
+      required
+      placeholder="000000"
+      title="Escribe los seis dígitos del PIN"
+    />
+    <label for="nick">Tu apodo</label>
+    <input
+      #nick
+      id="nick"
+      autocomplete="nickname"
+      required
+      minlength="2"
+      maxlength="20"
+      placeholder="¿Cómo te llamas?"
+    />
+    @if (rooms.error() && joining()) {
+      <p role="alert">{{ rooms.error() }}</p>
+    }
+    <button zGlass class="submit" [disabled]="rooms.loading()">
+      {{ rooms.loading() ? 'Entrando…' : 'Entrar a la sala' }}
+    </button>
+  </form>
+</dialog>

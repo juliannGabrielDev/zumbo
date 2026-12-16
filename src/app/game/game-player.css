@@ -1,0 +1,69 @@
+:host {
+  display: block;
+  position: relative;
+}
+.report {
+  text-align: center;
+
+  padding: clamp(24px, 5svh, 70px) 0 12px;
+}
+.score {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.12em;
+  font-size: clamp(80px, min(15vw, 21svh), 230px);
+  line-height: 0.95;
+}
+strong {
+  font-family: var(--display);
+  font-weight: 800;
+  letter-spacing: -0.074em;
+  font-variant-numeric: tabular-nums;
+}
+em {
+  font:
+    italic 400 0.44em/1 'Instrument Serif',
+    serif;
+}
+p {
+  font-size: clamp(21px, 2.25vw, 38px);
+  letter-spacing: -0.035em;
+  margin: 24px auto 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+p b {
+  font: 760 1.12em var(--display);
+  letter-spacing: -0.04em;
+}
+.streak {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+  font-size: clamp(19px, 1.6vw, 26px);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .score {
+    font-size: 23vw;
+  }
+  .streak {
+    margin-top: 10px;
+  }
+  p {
+    margin-top: 17px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live .score {
+    animation: land 0.6s cubic-bezier(0.19, 1.6, 0.5, 1);
+  }
+  @keyframes land {
+    from {
+      transform: scale(0.83) translateY(8px);
+    }
+  }
+}

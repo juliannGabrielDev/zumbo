@@ -1,0 +1,99 @@
+:host {
+  display: grid;
+  --tint: var(--pink);
+}
+.ticket {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  border-radius: var(--panel-radius);
+  padding: 30px 12px 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at center, #ffd6ed, transparent 72%),
+    repeating-conic-gradient(from 8deg at 50% 43%, #ff81ba 0 14deg, #ff60a6 14deg 30deg);
+}
+.ticket::before,
+.ticket::after {
+  content: '✦';
+  position: absolute;
+  color: #fff;
+  font-size: clamp(32px, 4vw, 70px);
+  left: 7%;
+  top: 22%;
+  z-index: -1;
+  text-shadow: 14px 28px 0 #ffec51;
+}
+.ticket::after {
+  left: auto;
+  right: 9%;
+  top: 48%;
+  font-size: 35px;
+}
+z-qr {
+  width: min(63%, 29svh, 300px);
+  min-width: 176px;
+  box-shadow:
+    0 8px 0 #ad14532b,
+    0 15px 25px #6c003422;
+  border-radius: 10%;
+}
+h2 {
+  margin: 0;
+  font: 750 clamp(22px, 2vw, 36px) var(--display);
+  letter-spacing: -0.045em;
+}
+button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+}
+.pin-value {
+  font: 800 clamp(44px, 5vw, 84px)/1 var(--display);
+  letter-spacing: 0.02em;
+  background: #ffffffbf;
+  border-radius: 22px;
+  padding: 7px 18px;
+}
+.share {
+  border-radius: 40px;
+  padding: 10px 18px;
+  font-weight: 700;
+  background: #ffe4f2b8;
+}
+svg {
+  width: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+span {
+  font-size: 14px;
+  font-weight: 600;
+}
+span:empty {
+  display: none;
+}
+input {
+  width: 85%;
+}
+@media (max-width: 760px) {
+  .ticket {
+    gap: 10px;
+    padding: 18px 0 12px;
+  }
+  z-qr {
+    width: 162px;
+    min-width: 0;
+  }
+  .pin-value {
+    font-size: 38px;
+  }
+}

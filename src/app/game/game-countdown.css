@@ -1,0 +1,13 @@
+:host {
+  position: relative;
+}
+p {
+  font: 600 clamp(19px, 2.1vw, 36px) var(--display);
+  margin: 0;
+}
+.countdown-number {
+  font: 800 clamp(130px, 18vw, 330px)/1 var(--display);
+  text-shadow:
+    0 6px white,
+    0 12px #ac2554;
+}

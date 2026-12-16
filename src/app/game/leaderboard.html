@@ -1,0 +1,68 @@
+<h3><z-crown [live]="live()" /> Clasificación <span>Top 5</span></h3>
+<ol
+  aria-label="Clasificación de la ronda"
+  [attr.tabindex]="entries().length > 5 ? 0 : null"
+  [class.solo]="entries().length === 1"
+  [class.long]="entries().length > 5"
+>
+  @for (item of rows(); track item.entry.playerId) {
+    @let entry = item.entry;
+    @let player = players().get(entry.playerId);
+    @let rank = finalOrder() ? entry.rank : (item.old?.item?.rank ?? entry.rank);
+    <li
+      #row
+      [style.grid-row]="item.slot + 1"
+      [class.lead]="rank === 1"
+      [class.gone]="item.leaving && settled()"
+      [attr.aria-hidden]="item.leaving || null"
+      [class.offline]="player?.connected === false"
+      [attr.data-player]="entry.playerId"
+    >
+      <i class="flash" aria-hidden="true"></i>
+      <b class="rank" aria-hidden="true">{{ rank }}</b>
+      <span class="sr-only">Puesto {{ entry.rank }}</span>
+      <z-pixel-buddy [name]="entry.nickname" [avatar]="player?.avatar" />
+      <div class="name">
+        <bdi>{{ entry.nickname }}</bdi>
+        @if (player?.connected === false) {
+          <small>Desconectado</small>
+        }
+      </div>
+      @if (entry.streak >= 2 && !item.leaving) {
+        <span class="streak" [attr.aria-label]="'Racha de ' + entry.streak" role="img">
+          @if (item.slot < 5 && live()) {
+            <z-streak-flame />
+          } @else {
+            🔥
+          }
+          {{ entry.streak }}</span
+        >
+      }
+      @if (entry.previousRank !== null && !item.leaving) {
+        <span class="delta" [class.down]="entry.rankDelta < 0">
+          @if (item.badge) {
+            <small>{{ item.badge }}</small>
+          }
+          @if (entry.rankDelta) {
+            <span aria-hidden="true"
+              >{{ entry.rankDelta > 0 ? '▲' : '▼' }}
+              {{ entry.rankDelta > 0 ? entry.rankDelta : -entry.rankDelta }}</span
+            >
+            <span class="sr-only">{{
+              entry.rankDelta > 0 ? 'Subió ' + entry.rankDelta : 'Bajó ' + -entry.rankDelta
+            }}</span>
+          } @else {
+            <span aria-label="Sin cambios" role="img">—</span>
+          }
+        </span>
+      }
+      <strong
+        ><span aria-hidden="true">{{
+          round(item.initial + (entry.score - item.initial) * progress())
+        }}</span
+        ><span class="sr-only">{{ entry.score }} puntos</span>
+        <small aria-hidden="true">pts</small></strong
+      >
+    </li>
+  }
+</ol>

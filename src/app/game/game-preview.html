@@ -1,0 +1,127 @@
+@let phase = game.gamePhase();
+<section
+  [class.reading]="reading()"
+  [class.active]="active()"
+  [class.live]="live()"
+  [class.urgent]="urgent()"
+  [class.results]="phase === 'QUESTION_RESULTS'"
+  [class.intro]="phase === 'GAME_COUNTDOWN'"
+>
+  @if (phase !== 'GAME_COUNTDOWN') {
+    <div class="meta">
+      <strong
+        >Pregunta {{ game.questionIndex() + 1 }} <span>de {{ game.totalQuestions() }}</span></strong
+      >
+      @if (active() || reading()) {
+        <span class="clock" role="timer" zGlass
+          ><svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="13.5" r="8.5" />
+            <path d="M12 9v5l3 2M10 2h4m4 5 2-2" /></svg
+          >{{ timer.remainingSeconds() }} s</span
+        >
+      }
+      @if (reading()) {
+        <span>Lectura</span>
+      } @else if (game.isHost()) {
+        <span class="count"
+          >Respuestas
+          {{ answered() }}
+          / {{ game.questionResult()?.totalEligible ?? game.eligibleCount() }}
+          <span class="total"
+            >· {{ game.playerCount() }}
+            {{ game.playerCount() === 1 ? 'participante' : 'participantes' }}</span
+          ></span
+        >
+      } @else {
+        <span>{{ phase === 'QUESTION_RESULTS' ? 'Resultado' : 'Tu turno' }}</span>
+      }
+    </div>
+  }
+  <div [class.reveal]="reveal()" class="stage" [attr.data-mood]="mood()">
+    <z-round-art
+      [avatar]="avatar()"
+      [mood]="mood()"
+      [animate]="live() || phase === 'GAME_COUNTDOWN'"
+    />
+    @if (phase === 'GAME_COUNTDOWN') {
+      <app-game-countdown />
+    } @else if (reveal(); as result) {
+      <div role="status">
+        <h2>
+          {{
+            result.isCorrect
+              ? '¡Correcto!'
+              : result.selectedOptionId === null
+                ? 'Sin respuesta'
+                : '¡Casi!'
+          }}
+        </h2>
+        <p class="solution">
+          {{ result.isCorrect ? '' : 'Respuesta correcta · ' }}<strong>{{ answer() }}</strong>
+        </p>
+      </div>
+    } @else if (game.isHost() && phase === 'QUESTION_RESULTS') {
+      <div class="solution-host" role="status">
+        <p>{{ game.currentQuestion()?.text }}</p>
+        <h2><span class="sr-only">Respuesta correcta</span>{{ answer() }}</h2>
+        <svg aria-hidden="true" viewBox="0 0 240 15">
+          <path d="M4 11Q95 -1 236 8Q137 6 63 13" />
+        </svg>
+      </div>
+    } @else {
+      <h2 #prompt tabindex="-1" aria-live="polite">
+        {{ reading() ? game.previewQuestionText() : game.currentQuestion()?.text }}
+      </h2>
+    }
+  </div>
+  @if (reading() || active()) {
+    <div class="track" aria-hidden="true">
+      <div [style.transform]="'scaleX(' + timer.progress() / 100 + ')'"></div>
+    </div>
+  }
+  @if (reading()) {
+    <p class="note">Las opciones aparecerán en {{ timer.remainingSeconds() }} s</p>
+  }
+  @if (active() && game.currentQuestion(); as q) {
+    <div class="answers">
+      @for (opt of q.options; track opt.id) {
+        <ng-template #label
+          ><span class="letter">{{ opt.id }}</span
+          ><span>{{ opt.text }}</span></ng-template
+        >
+        @if (game.isHost()) {
+          <div zGlass class="answer"><ng-container [ngTemplateOutlet]="label" /></div>
+        } @else {
+          <button
+            zGlass
+            class="answer"
+            [class.selected]="game.selectedOptionId() === opt.id"
+            [attr.aria-pressed]="game.selectedOptionId() === opt.id"
+            [disabled]="locked()"
+            (click)="choose(q.id, opt.id)"
+          >
+            <ng-container [ngTemplateOutlet]="label" />
+            @if (game.selectedOptionId() === opt.id) {
+              <span aria-hidden="true">✓</span>
+            }
+          </button>
+        }
+      }
+    </div>
+    @if (!game.isHost()) {
+      <p class="note" role="status">
+        @if (game.answerAccepted()) {
+          ✓ Respuesta registrada. Esperando a los demás…
+        } @else if (game.answerSubmitting()) {
+          Enviando respuesta…
+        } @else if (timer.isExpired()) {
+          Tiempo agotado. Esperando resultados…
+        } @else if (urgent()) {
+          ¡Últimos segundos!
+        } @else {
+          Elige una respuesta
+        }
+      </p>
+    }
+  }
+</section>
