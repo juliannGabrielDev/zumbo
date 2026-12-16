@@ -1,0 +1,22 @@
+<header>
+  <a routerLink="/" class="logo"
+    ><img ngSrc="zumbo.svg" width="44" height="36" alt="" priority />zumbo</a
+  >
+  <button
+    zGlass
+    class="sound"
+    aria-label="Sonido"
+    [attr.aria-pressed]="audio.sound()"
+    (click)="audio.sound.set(!audio.sound()); audio.chime()"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3 9h4l5-5v16l-5-5H3z" />
+      @if (audio.sound()) {
+        <path d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+      } @else {
+        <path d="m16 10 5 5m0-5-5 5" />
+      }
+    </svg>
+  </button>
+  <ng-content />
+</header>
