@@ -1,5 +1,5 @@
 import { Topbar } from '../ui/topbar';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
 import {
   afterNextRender,
   Component,
@@ -26,7 +26,7 @@ export class Landing {
   private readonly route = inject(ActivatedRoute, { optional: true });
   private readonly entryDialog = viewChild<ElementRef<HTMLDialogElement>>('entry');
   private readonly pinInput = viewChild<ElementRef<HTMLInputElement>>('pin');
-  protected readonly sounds = inject(Sounds);
+  protected readonly audio = inject(AudioService);
   protected readonly joining = signal(false);
 
   constructor() {
@@ -68,7 +68,8 @@ export class Landing {
     });
   }
   protected open(dialog: HTMLDialogElement, join = false) {
-    this.sounds.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('UI_CLICK');
     this.rooms.clearError();
     this.joining.set(join);
     dialog.showModal();
@@ -89,11 +90,13 @@ export class Landing {
     }
   }
   protected create() {
-    this.sounds.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('UI_CLICK');
     void this.rooms.createRoom();
   }
   protected join(pin: string, name: string) {
-    this.sounds.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('UI_CLICK');
     void this.rooms.joinRoom(pin, name);
   }
 }

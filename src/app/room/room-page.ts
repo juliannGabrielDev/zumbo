@@ -19,7 +19,8 @@ import { gsap } from 'gsap';
 import { RoomService } from '../core/services/room.service';
 import { Glass } from '../ui/glass';
 import { Topbar } from '../ui/topbar';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
+import { GameAudioService } from '../core/audio/game-audio.service';
 import { canMove } from '../ui/motion';
 import { Invite } from './invite';
 import { PixelBuddy } from '../ui/pixel-buddy';
@@ -52,7 +53,8 @@ export class RoomPage implements OnInit {
   private readonly router = inject(Router);
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
-  private readonly audio = inject(Sounds);
+  private readonly audio = inject(AudioService);
+  private readonly gameAudio = inject(GameAudioService);
   private readonly closeDialog = viewChild<ElementRef<HTMLDialogElement>>('closeDialog');
   protected readonly room = this.roomService.room;
   protected readonly players = this.roomService.players;
@@ -80,12 +82,6 @@ export class RoomPage implements OnInit {
   });
 
   constructor() {
-    let count = this.playerCount();
-    effect(() => {
-      const next = this.playerCount();
-      if (next > count) this.audio.chime();
-      count = next;
-    });
     effect((onCleanup) => {
       if (!this.isBrowser) return;
       const room = this.room();
@@ -140,7 +136,8 @@ export class RoomPage implements OnInit {
   }
 
   protected startGame(): void {
-    this.audio.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('UI_CLICK');
     this.roomService.startGame();
   }
 
@@ -153,6 +150,8 @@ export class RoomPage implements OnInit {
     if (dialog?.open) {
       dialog.close();
     }
+    this.audio.playEffect('UI_BACK');
+    this.gameAudio.resetSession();
     this.roomService.leaveRoom();
   }
 
@@ -160,7 +159,7 @@ export class RoomPage implements OnInit {
     const dialog = this.closeDialog()?.nativeElement;
     if (!dialog || dialog.open) return;
 
-    this.audio.chime();
+    this.audio.playEffect('UI_CLICK');
     dialog.showModal();
     if (canMove()) {
       gsap.fromTo(
@@ -183,6 +182,7 @@ export class RoomPage implements OnInit {
     const dialog = this.closeDialog()?.nativeElement;
     if (dialog?.open) {
       dialog.close();
+      this.audio.playEffect('UI_BACK');
     }
   }
 
@@ -191,6 +191,8 @@ export class RoomPage implements OnInit {
     if (dialog?.open) {
       dialog.close();
     }
+    this.audio.playEffect('UI_BACK');
+    this.gameAudio.resetSession();
     this.roomService.closeRoom();
   }
 

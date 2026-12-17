@@ -11,7 +11,8 @@ import {
 import { RoomService } from '../core/services/room.service';
 import { Glass } from '../ui/glass';
 import { PixelBuddy } from '../ui/pixel-buddy';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
+import { GameAudioService } from '../core/audio/game-audio.service';
 
 @Component({
   selector: 'app-podium',
@@ -21,7 +22,8 @@ import { Sounds } from '../ui/sounds';
 })
 export class Podium {
   protected readonly game = inject(RoomService);
-  private readonly audio = inject(Sounds);
+  private readonly audio = inject(AudioService);
+  private readonly gameAudio = inject(GameAudioService);
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private scene?: ReturnType<typeof import('./podium-scene').mountPodium>;
   protected readonly ready = signal(false);
@@ -34,9 +36,15 @@ export class Podium {
   protected readonly others = computed(() => this.ranking().slice(3));
   constructor() {
     const destroy = inject(DestroyRef);
-    destroy.onDestroy(() => this.scene?.dispose());
+    destroy.onDestroy(() => {
+      this.scene?.dispose();
+      this.gameAudio.cancelPodium();
+    });
     afterNextRender(async () => {
-      this.audio.chime();
+      this.gameAudio.playPodiumSequence(
+        this.winners().length,
+        this.game.currentPlayer()?.rank ?? null,
+      );
       if (!window.WebGL2RenderingContext) return;
       try {
         const { mountPodium } = await import('./podium-scene');
@@ -49,7 +57,7 @@ export class Podium {
     });
   }
   protected replay() {
-    this.audio.chime();
+    this.audio.playEffect('CONFETTI');
     this.scene?.celebrate();
   }
 }

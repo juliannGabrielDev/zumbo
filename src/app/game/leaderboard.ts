@@ -11,6 +11,7 @@ import {
 import { gsap } from 'gsap';
 import type { LeaderboardEntry } from '../../../shared/types/quiz';
 import { resolveComebackBadge } from '../../../shared/utils/scoring';
+import { AudioService } from '../core/audio/audio.service';
 import { RoomService } from '../core/services/room.service';
 import { PixelBuddy } from '../ui/pixel-buddy';
 import { canMove, motion } from '../ui/motion';
@@ -50,6 +51,7 @@ export class Leaderboard {
   readonly previous = input.required<LeaderboardEntry[]>();
   readonly live = input.required<boolean>();
   private readonly game = inject(RoomService);
+  private readonly audio = inject(AudioService);
   private readonly elements = viewChildren<ElementRef<HTMLElement>>('row');
   protected readonly players = computed(() => new Map(this.game.players().map((p) => [p.id, p])));
   protected readonly rows = computed(() =>
@@ -83,7 +85,12 @@ export class Leaderboard {
             value: 1,
             duration,
             ease: 'power2.out',
-            onUpdate: () => this.progress.set(counter.value),
+            onUpdate: () => {
+              this.progress.set(counter.value);
+              if (this.game.isHost()) {
+                this.audio.playEffect('SCORE_COUNT');
+              }
+            },
           },
           0.3,
         )

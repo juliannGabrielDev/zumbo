@@ -20,7 +20,7 @@ import type { Player } from '../../../shared/types/player';
 import { PixelBuddy } from '../ui/pixel-buddy';
 import { Glass } from '../ui/glass';
 import { RoomService } from '../core/services/room.service';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
 
 @Component({
   selector: 'app-avatar-editor',
@@ -31,7 +31,7 @@ import { Sounds } from '../ui/sounds';
 export class AvatarEditor {
   readonly player = input.required<Player>();
   protected readonly game = inject(RoomService);
-  private readonly sounds = inject(Sounds);
+  private readonly audio = inject(AudioService);
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('editor');
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private readonly destroy = inject(DestroyRef);
@@ -49,7 +49,8 @@ export class AvatarEditor {
   protected async open() {
     this.draft.set(this.player().avatar ?? defaultAvatar(this.player().nickname));
     this.dialog().nativeElement.showModal();
-    this.sounds.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('UI_CLICK');
     if (!window.WebGL2RenderingContext) return;
     try {
       const { previewAvatar } = await import('../ui/avatar-scene');
@@ -64,12 +65,13 @@ export class AvatarEditor {
   protected choose(choice: Partial<Avatar>) {
     this.draft.update((previous) => ({ ...previous, ...choice }));
     this.preview?.show(this.draft());
-    this.sounds.chime();
+    this.audio.playEffect('AVATAR_CHANGE');
   }
   protected save() {
     if (!this.connected()) return;
     this.game.updateAvatar(this.draft());
-    this.sounds.chime();
+    void this.audio.unlock();
+    this.audio.playEffect('AVATAR_SAVE');
     this.dialog().nativeElement.close();
   }
   protected release() {

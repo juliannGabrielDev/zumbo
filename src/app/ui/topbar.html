@@ -2,21 +2,140 @@
   <a routerLink="/" class="logo"
     ><img ngSrc="zumbo.svg" width="44" height="36" alt="" priority />zumbo</a
   >
-  <button
-    zGlass
-    class="sound"
-    aria-label="Sonido"
-    [attr.aria-pressed]="audio.sound()"
-    (click)="audio.sound.set(!audio.sound()); audio.chime()"
-  >
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M3 9h4l5-5v16l-5-5H3z" />
-      @if (audio.sound()) {
-        <path d="M16 8q4 4 0 8m3-11q7 7 0 14" />
-      } @else {
-        <path d="m16 10 5 5m0-5-5 5" />
-      }
-    </svg>
-  </button>
+
+  <div class="audio-wrap" #audioWrap>
+    <button
+      #soundTrigger
+      zGlass
+      type="button"
+      class="sound"
+      aria-label="Configuración de sonido"
+      aria-haspopup="dialog"
+      aria-controls="audio-settings-popover"
+      [attr.aria-expanded]="open()"
+      [class.is-muted]="audioLevel() === 'muted'"
+      (click)="togglePanel()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9h4l5-5v16l-5-5H3z" />
+        @if (audioLevel() === 'high') {
+          <path d="M16 8q4 4 0 8m3-11q7 7 0 14" />
+        } @else if (audioLevel() === 'low') {
+          <path d="M16 8q4 4 0 8" />
+        } @else {
+          <path d="m16 10 5 5m0-5-5 5" />
+        }
+      </svg>
+    </button>
+
+    @if (open()) {
+      <section
+        id="audio-settings-popover"
+        zGlass
+        class="audio-popover"
+        role="dialog"
+        aria-label="Configuración de audio"
+      >
+        <div class="popover-head">
+          <h2>Sonido</h2>
+          <button
+            zGlass
+            type="button"
+            class="mute-pill"
+            role="switch"
+            [attr.aria-checked]="settings.muted()"
+            [class.is-active]="settings.muted()"
+            (click)="toggleMute()"
+          >
+            {{ settings.muted() ? 'Silenciado' : 'Silenciar todo' }}
+          </button>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <label for="audio-master-range">Volumen general</label>
+            <span class="pct">{{ masterPercent() }}%</span>
+          </div>
+          <input
+            id="audio-master-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            [value]="masterPercent()"
+            [attr.aria-valuetext]="masterPercent() + ' por ciento'"
+            (input)="onMasterInput($event)"
+          />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <label for="audio-music-range">Música</label>
+            <div class="row-controls">
+              <span class="pct">{{ musicPercent() }}%</span>
+              <button
+                type="button"
+                class="mini-switch"
+                role="switch"
+                aria-label="Activar música"
+                [attr.aria-checked]="settings.musicEnabled()"
+                [class.is-on]="settings.musicEnabled()"
+                (click)="toggleMusic()"
+              >
+                {{ settings.musicEnabled() ? 'Sí' : 'No' }}
+              </button>
+            </div>
+          </div>
+          <input
+            id="audio-music-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            [disabled]="!settings.musicEnabled()"
+            [value]="musicPercent()"
+            [attr.aria-valuetext]="musicPercent() + ' por ciento'"
+            (input)="onMusicInput($event)"
+          />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-row">
+            <label for="audio-effects-range">Efectos</label>
+            <div class="row-controls">
+              <span class="pct">{{ effectsPercent() }}%</span>
+              <button
+                type="button"
+                class="mini-switch"
+                role="switch"
+                aria-label="Activar efectos"
+                [attr.aria-checked]="settings.effectsEnabled()"
+                [class.is-on]="settings.effectsEnabled()"
+                (click)="toggleEffects()"
+              >
+                {{ settings.effectsEnabled() ? 'Sí' : 'No' }}
+              </button>
+            </div>
+          </div>
+          <input
+            id="audio-effects-range"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            [disabled]="!settings.effectsEnabled()"
+            [value]="effectsPercent()"
+            [attr.aria-valuetext]="effectsPercent() + ' por ciento'"
+            (input)="onEffectsInput($event)"
+          />
+        </div>
+
+        <button zGlass type="button" class="test-btn" (click)="testSound()">
+          Probar sonido
+        </button>
+      </section>
+    }
+  </div>
+
   <ng-content />
 </header>

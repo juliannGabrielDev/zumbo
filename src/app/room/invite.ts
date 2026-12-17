@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, signal, DOCUMENT, DestroyRef } from '@angular/core';
 import { Qr } from '../ui/qr';
 import { Glass } from '../ui/glass';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
 @Component({
   selector: 'app-invite',
   imports: [Qr, Glass],
@@ -43,7 +43,7 @@ import { Sounds } from '../ui/sounds';
 export class Invite {
   readonly pin = input.required<string>();
   private readonly location = inject(DOCUMENT).location;
-  private readonly audio = inject(Sounds);
+  private readonly audio = inject(AudioService);
   protected readonly url = computed(
     () => new URL('/sala/' + this.pin(), this.location.origin).href,
   );
@@ -55,7 +55,7 @@ export class Invite {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
   }
   protected async copy(value: string) {
-    this.audio.chime();
+    this.audio.playEffect('UI_CLICK');
     clearTimeout(this.timer);
     try {
       await navigator.clipboard.writeText(value);

@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { GameTimerService } from '../core/services/game-timer.service';
 import { RoomService } from '../core/services/room.service';
-import { Sounds } from '../ui/sounds';
+import { AudioService } from '../core/audio/audio.service';
 import { Glass } from '../ui/glass';
 import { GameCountdown } from './game-countdown';
 import { liveRound } from './round-motion';
@@ -26,7 +26,7 @@ export class GamePreview {
   protected readonly live = liveRound();
   protected readonly game = inject(RoomService);
   protected readonly timer = inject(GameTimerService);
-  private readonly audio = inject(Sounds);
+  private readonly audio = inject(AudioService);
   protected readonly avatar = computed<Avatar>(
     () => {
       const player = this.game.currentPlayer();
@@ -78,7 +78,8 @@ export class GamePreview {
   }
   protected choose(id: string, option: string) {
     if (this.locked()) return;
+    void this.audio.unlock();
+    this.audio.playEffect('ANSWER_SELECT');
     this.game.submitAnswer(id, option);
-    this.audio.chime();
   }
 }

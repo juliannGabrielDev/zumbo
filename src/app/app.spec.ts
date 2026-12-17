@@ -39,10 +39,16 @@ describe('App', () => {
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
     const sound = root.querySelector<HTMLButtonElement>('.sound')!;
-    expect(sound.getAttribute('aria-pressed')).toBe('true');
+    expect(sound.getAttribute('aria-expanded')).toBe('false');
     sound.click();
     await fixture.whenStable();
-    expect(sound.getAttribute('aria-pressed')).toBe('false');
+    expect(sound.getAttribute('aria-expanded')).toBe('true');
+
+    const mute = root.querySelector<HTMLButtonElement>('.mute-pill')!;
+    expect(mute.getAttribute('aria-checked')).toBe('false');
+    mute.click();
+    await fixture.whenStable();
+    expect(mute.getAttribute('aria-checked')).toBe('true');
   });
 
   it('reflects the pointer along the glass and resets on exit', async () => {
