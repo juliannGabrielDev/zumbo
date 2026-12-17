@@ -1,0 +1,271 @@
+<main class="page dev-audio-page">
+  <z-topbar />
+
+  <section class="dev-hero">
+    <div>
+      <span class="dev-badge">Solo desarrollo · /dev/audio</span>
+      <h1>Laboratorio de <em>sonido</em></h1>
+    </div>
+    <button zGlass type="button" class="stop-btn" (click)="stopAll()">
+      Detener todo
+    </button>
+  </section>
+
+  <section class="dev-grid">
+    <article zGlass class="panel status-panel">
+      <h2>Estado del motor</h2>
+      <dl class="diag-list">
+        <div>
+          <dt>AudioContext</dt>
+          <dd>{{ audio.engineState() }}</dd>
+        </div>
+        <div>
+          <dt>Desbloqueado</dt>
+          <dd>{{ audio.unlocked() ? 'Sí' : 'No' }}</dd>
+        </div>
+        <div>
+          <dt>Voces FX activas</dt>
+          <dd>{{ audio.getActiveVoiceCount() }}</dd>
+        </div>
+        <div>
+          <dt>Procedural activo</dt>
+          <dd>{{ audio.procedural.activeComposition() ?? 'Ninguno' }}</dd>
+        </div>
+        <div>
+          <dt>Pista MP3 activa</dt>
+          <dd>{{ audio.music.currentTrack() ?? 'Ninguna' }}</dd>
+        </div>
+        <div>
+          <dt>Último evento</dt>
+          <dd>{{ lastPlayed() ?? 'Ninguno' }}</dd>
+        </div>
+      </dl>
+      @if (activeSimulation(); as sim) {
+        <p class="sim-pill" role="status">Simulando: {{ sim }}</p>
+      }
+      @if (matchSimPhase(); as phase) {
+        <p class="sim-pill" role="status">Fase: {{ phase }}</p>
+      }
+    </article>
+
+    <article zGlass class="panel controls-panel">
+      <h2>Mezcla y parámetros</h2>
+      <div class="param-row">
+        <label for="dev-master">General ({{ Math.round(settings.masterVolume() * 100) }}%)</label>
+        <input
+          id="dev-master"
+          type="range"
+          min="0"
+          max="100"
+          [value]="Math.round(settings.masterVolume() * 100)"
+          (input)="onMasterChange($event)"
+        />
+      </div>
+      <div class="param-row">
+        <label for="dev-music">Música ({{ Math.round(settings.musicVolume() * 100) }}%)</label>
+        <input
+          id="dev-music"
+          type="range"
+          min="0"
+          max="100"
+          [value]="Math.round(settings.musicVolume() * 100)"
+          (input)="onMusicChange($event)"
+        />
+      </div>
+      <div class="param-row">
+        <label for="dev-effects">Efectos ({{ Math.round(settings.effectsVolume() * 100) }}%)</label>
+        <input
+          id="dev-effects"
+          type="range"
+          min="0"
+          max="100"
+          [value]="Math.round(settings.effectsVolume() * 100)"
+          (input)="onEffectsChange($event)"
+        />
+      </div>
+      <div class="param-row">
+        <label for="dev-streak">Nivel de racha ({{ streakLevel() }})</label>
+        <input
+          id="dev-streak"
+          type="range"
+          min="1"
+          max="5"
+          [value]="streakLevel()"
+          (input)="onStreakChange($event)"
+        />
+      </div>
+      <div class="param-row">
+        <label for="dev-step">Segundo tick ({{ countdownStep() }}s)</label>
+        <input
+          id="dev-step"
+          type="range"
+          min="1"
+          max="5"
+          [value]="countdownStep()"
+          (input)="onCountdownStepChange($event)"
+        />
+      </div>
+    </article>
+
+    <article zGlass class="panel sim-panel">
+      <h2>Simulaciones</h2>
+      <div class="sim-actions">
+        <button zGlass type="button" (click)="simulateLastFiveSeconds()">
+          Últimos 5 segundos
+        </button>
+        <button zGlass type="button" (click)="simulateLobbyBurst()">
+          10 entradas simultáneas
+        </button>
+        <button zGlass type="button" (click)="simulatePodiumSequence()">
+          Secuencia de podio
+        </button>
+        <button zGlass type="button" (click)="simulateFullMusicalMatch()">
+          Partida musical completa
+        </button>
+      </div>
+    </article>
+  </section>
+
+  <!-- Section: Procedural Compositions -->
+  <section class="category-section">
+    <div class="section-head">
+      <h2>Composiciones procedurales (4)</h2>
+      <div class="inline-controls">
+        <label class="inline-range">
+          Vol. temporal {{ Math.round(proceduralVolume() * 100) }}%
+          <input
+            type="range"
+            min="0"
+            max="120"
+            [value]="Math.round(proceduralVolume() * 100)"
+            (input)="onProceduralVolumeChange($event)"
+          />
+        </label>
+        <button zGlass type="button" class="pill-btn" (click)="toggleProceduralLoop()">
+          Repetir: {{ proceduralLoop() ? 'Sí' : 'No' }}
+        </button>
+        <button zGlass type="button" class="pill-btn" (click)="simulateAllProcedural()">
+          Simular todas
+        </button>
+        <button zGlass type="button" class="pill-btn" (click)="stopProcedural()">
+          Detener
+        </button>
+      </div>
+    </div>
+
+    <div class="proc-grid">
+      @for (comp of proceduralCompositions(); track comp.id) {
+        <article
+          zGlass
+          class="panel proc-card"
+          [class.is-playing]="audio.procedural.activeComposition() === comp.id"
+        >
+          <div class="proc-top">
+            <strong>{{ comp.id }}</strong>
+            <span>{{ comp.bpm }} BPM · {{ comp.durationSec.toFixed(1) }} s</span>
+          </div>
+          <h3>{{ comp.label }}</h3>
+          <p class="proc-desc">{{ comp.description }}</p>
+          <p class="proc-meta">
+            <span>Tonalidad: {{ comp.key }}</span> ·
+            <span>Motivo: {{ comp.motif.join(' → ') }}</span>
+          </p>
+          <div class="proc-actions">
+            <button zGlass type="button" (click)="playProcedural(comp.id)">
+              Reproducir
+            </button>
+            <button zGlass type="button" (click)="inspectedComposition.set(comp.id)">
+              Ver notas
+            </button>
+          </div>
+        </article>
+      }
+    </div>
+
+    @if (countdownVisual(); as beat) {
+      <div zGlass class="countdown-banner" role="status" aria-live="polite">
+        <span>Cuenta regresiva sincronizada:</span>
+        <strong>{{ beat }}</strong>
+      </div>
+    }
+
+    <article zGlass class="panel notes-panel">
+      <h3>Partitura resumida · {{ inspectedSpec().label }} ({{ inspectedSpec().durationSec.toFixed(2) }} s)</h3>
+      <div class="notes-list">
+        @for (line of inspectedNotesSummary(); track $index) {
+          <code>{{ line }}</code>
+        }
+      </div>
+    </article>
+  </section>
+
+  <!-- Section: External Music -->
+  <section class="category-section">
+    <div class="section-head">
+      <h2>Música externa (6 MP3)</h2>
+      <div class="inline-controls">
+        <button zGlass type="button" class="pill-btn" (click)="toggleMusicLoop()">
+          Bucle: {{ musicLoop() ? 'Sí' : 'No' }}
+        </button>
+        <button zGlass type="button" class="pill-btn" (click)="pauseMusic()">
+          Pausar
+        </button>
+        <button zGlass type="button" class="pill-btn" (click)="stopMusic()">
+          Detener
+        </button>
+        <button zGlass type="button" class="pill-btn" (click)="testDucking()">
+          Probar ducking
+        </button>
+      </div>
+    </div>
+
+    <div class="music-grid">
+      @for (track of musicTracks(); track track.id) {
+        <article
+          zGlass
+          class="panel track-card"
+          [class.is-playing]="audio.music.currentTrack() === track.id && audio.music.playing()"
+        >
+          <div class="proc-top">
+            <strong>{{ track.label }}</strong>
+            <span class="track-badge" [class.is-ok]="track.enabled">
+              {{ track.enabled ? 'Disponible' : 'Pendiente MP3' }}
+            </span>
+          </div>
+          <code>{{ track.src }}</code>
+          <p class="proc-meta">
+            Duración: {{ formatDuration(track.durationSec) }} ·
+            Bucle por defecto: {{ track.loop ? 'Sí' : 'No' }}
+          </p>
+          <div class="proc-actions">
+            <button zGlass type="button" [disabled]="!track.enabled" (click)="playMusicTrack(track.id)">
+              Reproducir
+            </button>
+            <button zGlass type="button" [disabled]="!track.enabled" (click)="crossfadeTo(track.id)">
+              Crossfade
+            </button>
+            <button zGlass type="button" [disabled]="!track.enabled" (click)="preloadTrack(track.id)">
+              Metadatos
+            </button>
+          </div>
+        </article>
+      }
+    </div>
+  </section>
+
+  <!-- Section: 23 Sound Effects -->
+  @for (group of categories; track group.id) {
+    <section class="category-section">
+      <h2>{{ group.label }} ({{ group.effects.length }})</h2>
+      <div class="effects-grid">
+        @for (effect of group.effects; track effect.id) {
+          <button zGlass type="button" class="effect-btn" (click)="play(effect.id)">
+            <strong>{{ effect.id }}</strong>
+            <span>{{ effect.label }}</span>
+            <small>{{ effect.durationMs }} ms · {{ effect.priority }}</small>
+          </button>
+        }
+      </div>
+    </section>
+  }
+</main>

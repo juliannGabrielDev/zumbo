@@ -1,0 +1,267 @@
+.dev-audio-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 20px 64px;
+  display: grid;
+  gap: 24px;
+}
+
+.dev-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dev-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--yellow) 45%, #fff);
+  margin-bottom: 8px;
+}
+
+h1 {
+  margin: 0;
+  font: 800 clamp(32px, 4vw, 48px)/1.05 var(--display);
+}
+
+h1 em {
+  font-family: 'Instrument Serif', serif;
+  font-weight: 400;
+}
+
+.stop-btn {
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-weight: 700;
+  --tint: var(--danger);
+  --strength: 24%;
+}
+
+.dev-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.panel {
+  padding: 20px;
+  border-radius: 26px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.panel h2,
+.panel h3 {
+  margin: 0;
+  font-family: var(--display);
+}
+
+.diag-list {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.diag-list div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.diag-list dt {
+  opacity: 0.72;
+}
+
+.diag-list dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.sim-pill {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--cyan) 26%, #fff);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.param-row {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.param-row input {
+  width: 100%;
+  accent-color: var(--pink);
+}
+
+.sim-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sim-actions button,
+.pill-btn,
+.proc-actions button {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  --tint: var(--cyan);
+  --strength: 22%;
+}
+
+.category-section {
+  display: grid;
+  gap: 12px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.category-section h2 {
+  margin: 0;
+  font: 800 22px/1.2 var(--display);
+}
+
+.inline-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inline-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inline-range input {
+  width: 100px;
+  accent-color: var(--pink);
+}
+
+.proc-grid,
+.music-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.proc-card.is-playing,
+.track-card.is-playing {
+  --tint: var(--cyan);
+  --strength: 30%;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cyan) 75%, transparent);
+}
+
+.proc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.proc-desc,
+.proc-meta {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.proc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.track-badge {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 700;
+  background: #00000012;
+}
+
+.track-badge.is-ok {
+  background: color-mix(in srgb, var(--cyan) 36%, #fff);
+}
+
+.countdown-banner {
+  padding: 16px 22px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  --tint: var(--yellow);
+  --strength: 30%;
+}
+
+.countdown-banner strong {
+  font: 800 32px/1 var(--display);
+}
+
+.notes-panel code {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: #00000009;
+}
+
+.notes-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.effects-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.effect-btn {
+  padding: 14px 16px;
+  border-radius: 20px;
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  --tint: var(--pink);
+  --strength: 16%;
+}
+
+.effect-btn strong {
+  font-size: 13px;
+  font-family: var(--display);
+}
+
+.effect-btn span {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.effect-btn small {
+  font-size: 12px;
+  opacity: 0.72;
+}
