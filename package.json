@@ -8,6 +8,7 @@
 		"dev:api": "wrangler dev --local --ip 127.0.0.1 --port 8787 --var ENVIRONMENT:development --var ALLOWED_HOSTS:localhost,127.0.0.1,[::1]",
 		"dev:web": "bun run audio:manifest && ng serve",
 		"build": "bun run audio:manifest && ng build",
+		"build:staging": "bun run audio:manifest && ng build",
 		"watch": "bun run audio:manifest && ng build --watch --configuration development",
 		"test": "bun run audio:manifest && ng test",
 		"test:web": "bun run audio:manifest && ng test --watch=false",
@@ -24,6 +25,10 @@
 		"preview": "bun run build && wrangler dev --var ENVIRONMENT:development --var ALLOWED_HOSTS:localhost,127.0.0.1,[::1]",
 		"dev:lan": "bun run audio:manifest && ng serve --host 0.0.0.0 --port 4324",
 		"deploy": "bun run build && wrangler deploy",
+		"deploy:staging:dry-run": "bun run build:staging && wrangler deploy --env staging --dry-run",
+		"deploy:staging": "bun run build:staging && wrangler deploy --env staging",
+		"logs:staging": "wrangler tail --env staging",
+		"test:load:staging": "bun scripts/load-tests/run.ts --preset=nominal",
 		"cf-typegen": "wrangler types"
 	},
 	"private": true,

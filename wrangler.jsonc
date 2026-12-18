@@ -34,5 +34,45 @@
     "enabled": true
   },
 
-  "upload_source_maps": true
+  "upload_source_maps": true,
+
+  "env": {
+    "development": {
+      "name": "zumbo-dev",
+      "vars": {
+        "ENVIRONMENT": "development",
+        "ALLOWED_HOSTS": "localhost,127.0.0.1,[::1]"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ROOMS",
+            "class_name": "Room"
+          }
+        ]
+      },
+      "observability": {
+        "enabled": true
+      }
+    },
+    "staging": {
+      "name": "zumbo-staging",
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "ALLOWED_HOSTS": "zumbo-staging.*.workers.dev"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ROOMS",
+            "class_name": "Room"
+          }
+        ]
+      },
+      "observability": {
+        "enabled": true
+      },
+      "upload_source_maps": true
+    }
+  }
 }
