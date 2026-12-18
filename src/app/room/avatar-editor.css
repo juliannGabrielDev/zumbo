@@ -13,8 +13,8 @@ button:disabled {
 }
 .edit,
 .close {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   background-color: #ffffff90;
 }
 svg {
@@ -126,10 +126,22 @@ legend {
 }
 .choices button {
   aspect-ratio: 1;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 24%;
   padding: 9%;
   background: #efecf5;
   transition: scale 0.25s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+@media (max-width: 380px) {
+  .controls {
+    padding: 16px 10px 20px;
+  }
+  .choices {
+    grid-template-columns: repeat(3, minmax(44px, 54px));
+    justify-content: center;
+    gap: 8px;
+  }
 }
 .choices button:hover {
   scale: 1.08;

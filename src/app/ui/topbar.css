@@ -154,11 +154,13 @@ header button,
 }
 
 .mini-switch {
-  height: 26px;
-  padding: 0 10px;
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 12px;
   border: 1px solid #00000018;
   background: #ffffffbf;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   border-radius: 999px;
 }
@@ -204,10 +206,15 @@ input[type='range']:disabled {
     gap: 5px;
   }
   .sound {
-    width: 39px;
-    height: 39px;
+    width: 44px;
+    height: 44px;
+  }
+  .audio-wrap {
+    position: static;
   }
   .audio-popover {
-    right: -46px;
+    right: 0;
+    top: calc(100% - 4px);
+    width: min(300px, calc(100vw - 28px));
   }
 }

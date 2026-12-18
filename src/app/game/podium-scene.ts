@@ -1,19 +1,24 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { gsap } from 'gsap';
-import { buildAvatar, studio } from '../ui/avatar-scene';
+import { buildAvatar, release, studio } from '../ui/avatar-scene';
 import { defaultAvatar } from '../../../shared/types/avatar';
 import type { Player } from '../../../shared/types/player';
 
 const paints = [0xffd42a, 0x43dafa, 0xff70b4];
 
-export function mountPodium(canvas: HTMLCanvasElement, players: readonly Player[]) {
+export interface PodiumStandInput {
+  rank: 1 | 2 | 3;
+  featured: Player;
+}
+
+export function mountPodium(canvas: HTMLCanvasElement, standsInput: readonly PodiumStandInput[]) {
   const stage = studio(canvas, () => 100);
   if (!stage) return;
   const { scene, draw } = stage;
-  const stands = players.map((player, i) => {
+  const stands = standsInput.map(({ rank, featured }, i) => {
     const group = new T.Group();
-    const place = Math.min(player.rank ?? i + 1, 3) - 1;
+    const place = Math.min(Math.max(rank, 1), 3) - 1;
     const paint = paints[place];
     const block = new T.Mesh(
       new RoundedBoxGeometry(27, 1, 15, 5, 0.22),
@@ -23,7 +28,7 @@ export function mountPodium(canvas: HTMLCanvasElement, players: readonly Player[
       new RoundedBoxGeometry(28, 2.2, 16, 5, 0.85),
       new T.MeshStandardMaterial({ color: paint, roughness: 0.27 }),
     );
-    const model = buildAvatar(player.avatar ?? defaultAvatar(player.nickname));
+    const model = buildAvatar(featured.avatar ?? defaultAvatar(featured.nickname));
     const shadow = new T.Mesh(
       new T.CircleGeometry(1, 48),
       new T.MeshBasicMaterial({ color: 0x361729, transparent: true, opacity: 0.19 }),
@@ -34,21 +39,20 @@ export function mountPodium(canvas: HTMLCanvasElement, players: readonly Player[
     platform.rotation.x = 0.16;
     group.add(platform, model);
     scene.add(group);
-    const offset = players.length === 3 ? [0, -1, 1][i] : players.length === 2 ? i - 0.5 : 0;
+    const offset = standsInput.length === 3 ? [0, -1, 1][i] : standsInput.length === 2 ? i - 0.5 : 0;
     group.position.x = offset * 30;
     model.rotation.set(0.11, -offset * 0.36 - 0.07, offset * 0.085);
-    return { group, model, cap, block, shadow, place };
+    return { rank, group, model, cap, block, shadow, place, offset };
   });
   function layout() {
     const height = (100 * canvas.clientHeight) / canvas.clientWidth;
     const base = -height / 2;
-    for (const { group, model, cap, block, shadow, place } of stands) {
+    for (const { group, model, block, shadow, place } of stands) {
       const h = height * [0.43, 0.32, 0.23][place];
       const scale = Math.min(1.94, height * 0.033) * (place === 0 ? 1.08 : 0.94);
       group.position.y = base + h;
       block.scale.y = h + 4;
       block.position.y = -(h + 4) / 2;
-      cap.position.y = 0;
       shadow.position.set(0, 1.14, 0);
       shadow.scale.set(5 * scale, 2.9 * scale, 1);
       model.scale.setScalar(scale);
@@ -162,9 +166,21 @@ export function mountPodium(canvas: HTMLCanvasElement, players: readonly Player[
       0.36,
     );
   }
+  function setFeatured(rank: 1 | 2 | 3, player: Player) {
+    const stand = stands.find((s) => s.rank === rank);
+    if (!stand) return;
+    stand.group.remove(stand.model);
+    release(stand.model);
+    const nextModel = buildAvatar(player.avatar ?? defaultAvatar(player.nickname));
+    nextModel.rotation.set(0.11, -stand.offset * 0.36 - 0.07 + look.x * 0.36, stand.offset * 0.085);
+    stand.model = nextModel;
+    stand.group.add(nextModel);
+    layout();
+  }
   celebrate();
   return {
     celebrate,
+    setFeatured,
     dispose() {
       timeline?.kill();
       events.abort();

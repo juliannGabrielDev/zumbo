@@ -1,35 +1,84 @@
 <section aria-labelledby="podium-title" aria-live="polite">
   <div class="finish">Partida finalizada</div>
   <h2 id="podium-title">El <em>podio</em></h2>
-  <div class="arena" [class.trio]="winners().length === 3">
+  <div class="arena" [class.trio]="standGroups().length === 3">
     <div class="show">
       <canvas #canvas aria-hidden="true" (webglcontextlost)="ready.set(false)"></canvas>
       <div class="columns">
-        @for (player of winners(); track player.id) {
+        @for (group of standGroups(); track group.rank) {
+          @let featured = featuredPlayer(group);
           <div
             class="slot"
-            [style.height.%]="player.rank === 1 ? 43 : player.rank === 2 ? 32 : 23"
+            [style.height.%]="group.rank === 1 ? 43 : group.rank === 2 ? 32 : 23"
             [class.fallback]="!ready()"
-            [attr.data-rank]="player.rank"
+            [attr.data-rank]="group.rank"
           >
             @if (!ready()) {
-              <z-pixel-buddy [avatar]="player.avatar" [name]="player.nickname" />
+              <z-pixel-buddy [avatar]="featured.avatar" [name]="featured.nickname" />
             }
-            <span aria-hidden="true">{{ player.rank }}</span>
+            <span aria-hidden="true">{{ group.rank }}</span>
           </div>
         }
       </div>
     </div>
     <ol class="names">
-      @for (player of winners(); track player.id) {
+      @for (group of standGroups(); track group.rank) {
+        @let isTie = group.players.length > 1;
         <li
-          [value]="player.rank"
+          [value]="group.rank"
+          [class.is-tied]="isTie"
           [attr.aria-label]="
-            'Posición ' + player.rank + ', ' + player.nickname + ', ' + player.score + ' puntos'
+            isTie
+              ? 'Posición ' +
+                group.rank +
+                ' empatada entre ' +
+                group.players.length +
+                ' jugadores con ' +
+                group.score +
+                ' puntos'
+              : 'Posición ' +
+                group.rank +
+                ', ' +
+                group.players[0].nickname +
+                ', ' +
+                group.score +
+                ' puntos'
           "
         >
-          <bdi>{{ player.nickname }}</bdi>
-          <span>{{ player.score }} pts</span>
+          @if (isTie) {
+            <div class="tie-head">
+              <span class="tie-badge">Empate · {{ group.players.length }}</span>
+              <div class="tie-nav" role="group" [attr.aria-label]="'Cambiar avatar destacado en puesto ' + group.rank">
+                <button
+                  type="button"
+                  class="tie-btn"
+                  [attr.aria-label]="'Ganador anterior del puesto ' + group.rank"
+                  (click)="stepTie(group, -1)"
+                >
+                  ‹
+                </button>
+                <button
+                  type="button"
+                  class="tie-btn"
+                  [attr.aria-label]="'Siguiente ganador del puesto ' + group.rank"
+                  (click)="stepTie(group, 1)"
+                >
+                  ›
+                </button>
+              </div>
+            </div>
+            <ul class="tied-list" [attr.aria-label]="'Ganadores en posición ' + group.rank">
+              @for (player of group.players; track player.id) {
+                <li [class.is-featured]="featuredPlayer(group).id === player.id">
+                  <bdi>{{ player.nickname }}</bdi>
+                </li>
+              }
+            </ul>
+            <span>{{ group.score }} pts</span>
+          } @else {
+            <bdi>{{ group.players[0].nickname }}</bdi>
+            <span>{{ group.score }} pts</span>
+          }
         </li>
       }
     </ol>
@@ -45,7 +94,38 @@
       confeti
     </button>
   }
-  @if (others().length) {
+  @if (game.isHost()) {
+    <div class="host-actions" role="group" aria-label="Acciones de fin de partida">
+      <button
+        zGlass
+        type="button"
+        class="host-action primary"
+        [disabled]="offline() || !hasEligiblePlayers()"
+        (click)="playAgain()"
+      >
+        Volver a jugar
+      </button>
+      <button
+        zGlass
+        type="button"
+        class="host-action"
+        [disabled]="offline()"
+        (click)="returnToLobby()"
+      >
+        Volver al lobby
+      </button>
+      <button
+        zGlass
+        type="button"
+        class="host-action danger"
+        [disabled]="offline()"
+        (click)="requestCloseRoom()"
+      >
+        Cerrar sala
+      </button>
+    </div>
+  }
+  @if (others().length || ranking().length > 3) {
     <details>
       <summary>Clasificación completa</summary>
       @for (player of ranking(); track player.id) {

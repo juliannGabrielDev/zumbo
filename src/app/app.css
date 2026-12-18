@@ -65,7 +65,8 @@ i {
     height: 7px;
   }
   .leave-button {
-    height: 39px;
+    min-height: 44px;
+    min-width: 44px;
     font-size: 14px;
     padding: 0 11px;
   }
@@ -76,7 +77,7 @@ i {
 @media (max-width: 360px) {
   .leave-button {
     font-size: 12px;
-    padding: 0 7px;
+    padding: 0 8px;
   }
 }
 

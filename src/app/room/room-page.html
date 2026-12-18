@@ -222,7 +222,7 @@
         </div>
       } @else {
         @if (currentRoom.status === 'FINISHED') {
-          <app-podium />
+          <app-podium (requestClose)="requestCloseRoom()" />
         } @else {
           <app-game-preview />
           @if (isHost()) {
