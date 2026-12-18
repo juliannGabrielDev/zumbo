@@ -13,8 +13,8 @@ La infraestructura actual de Zumbo (Cloudflare Worker + Durable Object `Room` co
 - **0 respuestas válidas perdidas** en todos los escenarios (A, B1, B2, C, D, E, G, H, J).
 - **0 puntuaciones duplicadas**, **0 inconsistencias de clasificación**, **0 filtraciones entre salas** y **0 jugadores duplicados tras reconexión**.
 - **Latencia de confirmación de respuesta (`ANSWER_ACCEPTED`):**
-  - Escenario A (20 jugadores, 10 preguntas): **P95 = 11.87–13.54 ms**, **P99 = 16.49–18.48 ms**.
-  - Escenario B1/B2 (30 jugadores, 10 preguntas): **P95 = 11.61–15.28 ms**, **P99 = 15.78–30.14 ms**.
+  - Escenario A (20 jugadores, 5 preguntas): **P95 = 11.87–13.54 ms**, **P99 = 16.49–18.48 ms**.
+  - Escenario B1/B2 (30 jugadores, 5 preguntas): **P95 = 11.61–15.28 ms**, **P99 = 15.78–30.14 ms**.
   - Escenario E (5 salas simultáneas × 30 jugadores = 155 conexiones): **P95 = 52.48–62.10 ms**, **P99 = 75.52–80.00 ms**.
   - Escenario J (30 minutos continuos, 8,800 respuestas): **P95 = 72.64 ms**, **P99 = 91.13 ms**, **0 errores**.
 - **Todos los objetivos iniciales de rendimiento local** (P95 < 200 ms, P99 < 500 ms, recuperación < 3 s, 30 jugadores completando partida) **se cumplieron con amplio margen**.
@@ -52,9 +52,9 @@ Se implementó una suite reutilizable en `scripts/load-tests/`:
 | Escenario | Configuración | Repeticiones | Duración | Respuestas aceptadas / enviadas | Perdidas | Answer P95 (ms) | Answer P99 (ms) | Errores |
 | :--- | :--- | :---: | ---: | :---: | :---: | ---: | ---: | :---: |
 | **Warmup** | 1 sala, 5 jug., 5 preg. | 1 | 24,889 ms | 25 / 25 | 0 | 12.63 | 12.88 | 0 |
-| **A (Nominal)** | 1 sala, 20 jug., 10 preg., 3 avatares/jug. | 3 | 31,110–31,344 ms | 94 / 94 (×3) | 0 | 11.87–13.54 | 16.49–18.48 | 0 |
-| **B1 (Pico prog.)** | 1 sala, 30 jug. + rechazo 31.º, 10 preg. | 3 | 26,911–27,120 ms | 150 / 150 (×3) | 0 | 12.50–15.28 | 16.14–30.14 | 0 |
-| **B2 (Pico simult.)** | 1 sala, 30 jug. simultáneos, 10 preg. | 3 | 27,148–27,233 ms | 150 / 150 (×3) | 0 | 11.61–12.58 | 15.78–26.49 | 0 |
+| **A (Nominal)** | 1 sala, 20 jug., 5 preg., 3 avatares/jug. (`skipRate: 0.1`) | 3 | 31,110–31,344 ms | 94 / 94 (×3) | 0 | 11.87–13.54 | 16.49–18.48 | 0 |
+| **B1 (Pico prog.)** | 1 sala, 30 jug. + rechazo 31.º, 5 preg. | 3 | 26,911–27,120 ms | 150 / 150 (×3) | 0 | 12.50–15.28 | 16.14–30.14 | 0 |
+| **B2 (Pico simult.)** | 1 sala, 30 jug. simultáneos, 5 preg. | 3 | 27,148–27,233 ms | 150 / 150 (×3) | 0 | 11.61–12.58 | 15.78–26.49 | 0 |
 | **C (Multisala hab.)** | 3 salas × 20 jug. (60 jug.), 5 preg. | 1 | 27,898 ms | 300 / 300 | 0 | 13.76 | 28.14 | 0 |
 | **D (Concurrencia)** | 5 salas × 25 jug. (130 conex.), 5 preg. | 1 | 28,545 ms | 625 / 625 | 0 | 50.64 | 96.53 | 0 |
 | **E (Multisala obj.)** | 5 salas × 30 jug. (155 conex.), 5 preg. | 3 | 29,275–29,501 ms | 750 / 750 (×3) | 0 | 52.48–62.10 | 75.52–80.00 | 0 |
