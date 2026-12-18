@@ -6,28 +6,33 @@
 
   "assets": {
     "binding": "ASSETS",
-    "directory": "./dist/browser",
+    "directory": "./dist/browser"
+  },
+
+  "vars": {
+    "ENVIRONMENT": "production",
+    "ALLOWED_HOSTS": "*.workers.dev"
   },
 
   "durable_objects": {
     "bindings": [
       {
         "name": "ROOMS",
-        "class_name": "Room",
-      },
-    ],
+        "class_name": "Room"
+      }
+    ]
   },
 
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": ["Room"],
-    },
+      "new_sqlite_classes": ["Room"]
+    }
   ],
 
   "observability": {
-    "enabled": true,
+    "enabled": true
   },
 
-  "upload_source_maps": true,
+  "upload_source_maps": true
 }

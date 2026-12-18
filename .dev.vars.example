@@ -1,0 +1,3 @@
+# Variables de desarrollo local para Wrangler (`wrangler dev` / `bun run preview`)
+ENVIRONMENT=development
+ALLOWED_HOSTS=localhost,127.0.0.1,[::1]

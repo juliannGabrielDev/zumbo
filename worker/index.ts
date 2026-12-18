@@ -1,16 +1,25 @@
 import angular from '../dist/server/server.mjs';
+import { isAllowedWebSocketOrigin } from '../src/app/core/ssr/allowed-hosts';
 import { Room } from './room';
 import { generatePin } from './utils/generate-pin';
 
 export { Room };
 
-interface WorkerEnv {
+export interface WorkerEnv {
 	ROOMS: DurableObjectNamespace<Room>;
+	ENVIRONMENT?: string;
+	ALLOWED_HOSTS?: string;
 }
+
+const NO_STORE_HEADERS = {
+	'Cache-Control': 'no-store',
+	'X-Content-Type-Options': 'nosniff',
+} as const;
 
 export default {
 	async fetch(request: Request, env: WorkerEnv) {
 		const url = new URL(request.url);
+		const isDev = env.ENVIRONMENT === 'development';
 
 		// Create a new room
 		if (
@@ -22,19 +31,20 @@ export default {
 				const room = env.ROOMS.getByName(pin);
 				const hostToken = crypto.randomUUID();
 
-				const created = await room.create(pin, hostToken);
+				const quizId = isDev ? url.searchParams.get('quiz') ?? undefined : undefined;
+				const created = await room.create(pin, hostToken, quizId);
 
 				if (created) {
 					return Response.json(
 						{ pin, hostToken },
-						{ status: 201, headers: { 'Cache-Control': 'no-store' } }
+						{ status: 201, headers: NO_STORE_HEADERS }
 					);
 				}
 			}
 
 			return Response.json(
 				{ error: 'Could not generate a PIN' },
-				{ status: 503 }
+				{ status: 503, headers: NO_STORE_HEADERS }
 			);
 		}
 
@@ -44,10 +54,40 @@ export default {
 		);
 
 		if (wsMatch && request.method === 'GET') {
+			const origin = request.headers.get('Origin');
+			if (
+				!isAllowedWebSocketOrigin(origin, url, {
+					isDev,
+					envAllowedHosts: env.ALLOWED_HOSTS,
+				})
+			) {
+				return new Response('Forbidden origin', {
+					status: 403,
+					headers: NO_STORE_HEADERS,
+				});
+			}
+
 			const pin = wsMatch[1];
 			const room = env.ROOMS.getByName(pin);
 
 			return room.fetch(request);
+		}
+
+		// Local-only debug metrics endpoint (development only)
+		const debugMatch = url.pathname.match(
+			/^\/api\/rooms\/(\d{6})\/__debug$/
+		);
+		if (debugMatch && request.method === 'GET') {
+			if (!isDev) {
+				return new Response('Not found', { status: 404, headers: NO_STORE_HEADERS });
+			}
+			const pin = debugMatch[1];
+			const room = env.ROOMS.getByName(pin);
+			const metrics = await room.getDebugMetrics();
+			if (!metrics) {
+				return new Response('Not found', { status: 404, headers: NO_STORE_HEADERS });
+			}
+			return Response.json(metrics, { headers: NO_STORE_HEADERS });
 		}
 
 		// Get room state
@@ -64,14 +104,14 @@ export default {
 			if (!state) {
 				return Response.json(
 					{ error: 'Room not found' },
-					{ status: 404 }
+					{ status: 404, headers: NO_STORE_HEADERS }
 				);
 			}
 
-			return Response.json(state);
+			return Response.json(state, { headers: NO_STORE_HEADERS });
 		}
 
-		// Angular SSR
-		return angular.fetch(request);
+		// Angular SSR (passes runtime env for allowedHosts verification)
+		return angular.fetch(request, env);
 	},
 };

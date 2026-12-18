@@ -1,4 +1,3 @@
-import { isAvatar } from '../shared/types/avatar';
 import { DurableObject } from 'cloudflare:workers';
 import {
   GAME_COUNTDOWN_MS,
@@ -11,6 +10,7 @@ import {
   MAX_PLAYERS,
   PLAYER_RECONNECT_TIMEOUT_MS,
 } from '../shared/constants/room';
+import { isAvatar } from '../shared/types/avatar';
 import type {
   GameErrorCode,
   RoomClosedReason,
@@ -26,6 +26,7 @@ import type {
   ServerGameState,
 } from '../shared/types/quiz';
 import type { RoomState } from '../shared/types/room';
+import { validateAndNormalizeNickname } from '../shared/utils/nickname';
 import {
   calculateAnswerPoints,
   calculateStreakBonus,
@@ -33,6 +34,16 @@ import {
   createDefaultPlayerStats,
   resolveComebackBadge,
 } from '../shared/utils/scoring';
+import { isAllowedWebSocketOrigin } from '../src/app/core/ssr/allowed-hosts';
+import {
+  MAX_INVALID_MESSAGES_PER_SOCKET,
+  MAX_PROTOCOL_ID_LENGTH,
+  MAX_SOCKETS_PER_ROOM,
+  MAX_UNAUTHENTICATED_SOCKETS_PER_ROOM,
+  MAX_WS_MESSAGE_BYTES,
+  WS_RATE_LIMITS,
+  type RateLimitRule,
+} from './constants/security';
 import {
   StaticQuizRepository,
   type QuizRepository,
@@ -100,6 +111,11 @@ type SocketAttachment =
       connectionId: string;
     };
 
+interface SocketRateState {
+  buckets: Map<string, number[]>;
+  invalidCount: number;
+}
+
 const HOST_DISCONNECT_TASK_KEY = 'host:disconnect';
 const FINISHED_ROOM_TASK_KEY = 'room:finished';
 const GAME_PHASE_TASK_KEY = 'game:phase';
@@ -108,8 +124,75 @@ export class Room extends DurableObject {
   private isClosing = false;
   private isEndingQuestion = false;
   private readonly quizRepository: QuizRepository = new StaticQuizRepository();
+  private readonly rateStates = new WeakMap<WebSocket, SocketRateState>();
+  private readonly debugMetrics = {
+    kvReads: 0,
+    kvWrites: 0,
+    kvDeletes: 0,
+    alarmsExecuted: 0,
+  };
 
-  async create(pin: string, hostToken: string): Promise<boolean> {
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env);
+    if ((env as { ENVIRONMENT?: string })?.ENVIRONMENT === 'development') {
+      const kv = ctx.storage.kv;
+      const origGet = kv.get.bind(kv);
+      const origPut = kv.put.bind(kv);
+      const origDelete = kv.delete.bind(kv);
+      const metrics = this.debugMetrics;
+      kv.get = ((key: string) => {
+        metrics.kvReads++;
+        return origGet(key);
+      }) as typeof kv.get;
+      kv.put = ((key: string, value: unknown) => {
+        metrics.kvWrites++;
+        return origPut(key, value);
+      }) as typeof kv.put;
+      kv.delete = ((key: string) => {
+        metrics.kvDeletes++;
+        return origDelete(key);
+      }) as typeof kv.delete;
+    }
+  }
+
+  private async resolveQuizForRoom(preferredQuizId?: string) {
+    const base =
+      (preferredQuizId
+        ? await this.quizRepository.getQuizById(preferredQuizId)
+        : null) ?? (await this.quizRepository.getDefaultQuiz());
+    if (
+      (this.env as { ENVIRONMENT?: string })?.ENVIRONMENT === 'development' &&
+      this.ctx.storage.kv.get<string>('debugQuizId') === 'load-10'
+    ) {
+      return {
+        ...base,
+        id: 'load-10',
+        questions: [
+          ...base.questions.map((q, i) => ({ ...q, id: `q-${i + 1}`, timeLimitSeconds: 10 })),
+          ...base.questions.map((q, i) => ({ ...q, id: `q-${i + 6}`, timeLimitSeconds: 10 })),
+        ],
+      };
+    }
+    return base;
+  }
+
+  async getDebugMetrics(): Promise<{
+    kvReads: number;
+    kvWrites: number;
+    kvDeletes: number;
+    alarmsExecuted: number;
+    openSockets: number;
+  } | null> {
+    if ((this.env as { ENVIRONMENT?: string })?.ENVIRONMENT !== 'development') {
+      return null;
+    }
+    return {
+      ...this.debugMetrics,
+      openSockets: this.ctx.getWebSockets().length,
+    };
+  }
+
+  async create(pin: string, hostToken: string, quizId?: string): Promise<boolean> {
     const existing = this.ctx.storage.kv.get('room');
 
     if (existing) {
@@ -128,6 +211,7 @@ export class Room extends DurableObject {
       hostConnected: false,
       createdAt: now,
       expiresAt,
+      revision: 1,
     };
 
     this.ctx.storage.kv.put('room', room);
@@ -136,6 +220,12 @@ export class Room extends DurableObject {
       finishedAt: null,
     } satisfies RoomMeta);
     this.ctx.storage.kv.put('hostToken', hostToken);
+    if (
+      (this.env as { ENVIRONMENT?: string })?.ENVIRONMENT === 'development' &&
+      quizId === 'load-10'
+    ) {
+      this.ctx.storage.kv.put('debugQuizId', 'load-10');
+    }
 
     await this.upsertAlarmTask(HOST_DISCONNECT_TASK_KEY, {
       kind: 'HOST_DISCONNECT_EXPIRE',
@@ -165,6 +255,7 @@ export class Room extends DurableObject {
       hostConnected: raw.hostConnected ?? false,
       createdAt: raw.createdAt ?? Date.now(),
       expiresAt: raw.expiresAt ?? null,
+      revision: raw.revision ?? 1,
     };
   }
 
@@ -189,7 +280,7 @@ export class Room extends DurableObject {
     return created;
   }
 
-  private async joinRoom(ws: WebSocket, nickname: string): Promise<void> {
+  private async joinRoom(ws: WebSocket, rawNickname: unknown): Promise<void> {
     if (this.isHost(ws)) {
       return this.sendError(ws, 'Host cannot join as player', 'UNAUTHORIZED_ACTION');
     }
@@ -197,7 +288,7 @@ export class Room extends DurableObject {
     const room = this.getState();
 
     if (!room) {
-      return this.sendError(ws, 'Room not found');
+      return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
     }
 
     if (room.status !== 'WAITING') {
@@ -206,20 +297,22 @@ export class Room extends DurableObject {
 
     const existingAttachment = this.getAttachment(ws);
     if (existingAttachment?.role === 'PLAYER') {
-      return this.sendError(ws, 'Already joined');
+      return this.sendError(ws, 'Already joined', 'INVALID_INPUT');
     }
 
-    nickname = nickname.trim().normalize('NFC');
-
-    if (nickname.length < 2 || nickname.length > 20) {
-      return this.sendError(
-        ws,
-        'Nickname must contain between 2 and 20 characters'
-      );
+    const nickCheck = validateAndNormalizeNickname(rawNickname);
+    if (!nickCheck.ok) {
+      this.recordInvalidMessage(ws);
+      const message =
+        nickCheck.reason === 'CONTROL_CHARS'
+          ? 'Nickname contains disallowed characters'
+          : 'Nickname must contain between 2 and 20 characters';
+      return this.sendError(ws, message, 'INVALID_INPUT');
     }
+    const nickname = nickCheck.nickname;
 
     if (room.players.length >= room.maxPlayers) {
-      return this.sendError(ws, 'Room is full');
+      return this.sendError(ws, 'Room is full', 'ROOM_FULL');
     }
 
     const nicknameExists = room.players.some(
@@ -227,7 +320,7 @@ export class Room extends DurableObject {
     );
 
     if (nicknameExists) {
-      return this.sendError(ws, 'Nickname already taken');
+      return this.sendError(ws, 'Nickname already taken', 'NICKNAME_TAKEN');
     }
 
     const player: Player = {
@@ -256,15 +349,18 @@ export class Room extends DurableObject {
     };
     ws.serializeAttachment(attachment);
 
-    ws.send(
-      JSON.stringify({
-        type: 'PLAYER_JOINED',
-        playerId: player.id,
-        sessionToken,
-      } satisfies ServerEvent)
-    );
+    this.sendEvent(ws, {
+      type: 'PLAYER_JOINED',
+      playerId: player.id,
+      sessionToken,
+    });
 
-    this.saveRoom(room);
+    const revision = this.persistRoom(room);
+    this.broadcast({
+      type: 'ROOM_PLAYER_JOINED',
+      revision,
+      player,
+    });
   }
 
   private async resumeSession(
@@ -313,11 +409,14 @@ export class Room extends DurableObject {
       (att) => att.role === 'PLAYER' && att.playerId === playerId
     );
 
-    record.expiresAt = null;
-    sessions[playerId] = record;
-    this.savePlayerSessions(sessions);
+    if (record.expiresAt !== null) {
+      record.expiresAt = null;
+      sessions[playerId] = record;
+      this.savePlayerSessions(sessions);
+    }
     await this.removeAlarmTask(`player:${playerId}`);
 
+    const wasConnected = player.connected;
     player.connected = true;
 
     const attachment: SocketAttachment = {
@@ -328,7 +427,42 @@ export class Room extends DurableObject {
     ws.serializeAttachment(attachment);
 
     this.sendEvent(ws, { type: 'SESSION_RESTORED', playerId });
-    this.saveRoom(room);
+
+    if (!wasConnected) {
+      const revision = this.persistRoom(room);
+      this.sendEvent(ws, { type: 'ROOM_STATE', room });
+      this.broadcastExcept(ws, {
+        type: 'ROOM_PLAYER_CONNECTION',
+        revision,
+        playerId,
+        connected: true,
+      });
+    } else {
+      this.sendEvent(ws, { type: 'ROOM_STATE', room });
+    }
+
+    // If question is active and player rejoined within time limit, ensure eligibility is tracked
+    const game = this.getGameState();
+    if (
+      room.status === 'PLAYING' &&
+      game?.phase === 'QUESTION_ACTIVE' &&
+      game.phaseEndsAt !== null &&
+      Date.now() < game.phaseEndsAt
+    ) {
+      const eligibleIds = game.eligiblePlayerIds ?? [];
+      if (!eligibleIds.includes(playerId)) {
+        eligibleIds.push(playerId);
+        game.eligiblePlayerIds = eligibleIds;
+        this.saveGameState(game);
+        this.sendToHosts({
+          type: 'ANSWER_PROGRESS',
+          questionId: game.activeQuestion.id,
+          answeredCount: Object.keys(game.answers).length,
+          eligibleCount: eligibleIds.length,
+        });
+      }
+    }
+
     this.syncSocketWithGameState(ws, room, 'PLAYER', playerId);
   }
 
@@ -340,7 +474,7 @@ export class Room extends DurableObject {
 
     const room = this.getState();
     if (!room) {
-      return this.sendError(ws, 'Room not found');
+      return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
     }
 
     const storedToken = this.ctx.storage.kv.get<string>('hostToken');
@@ -356,6 +490,9 @@ export class Room extends DurableObject {
     };
     ws.serializeAttachment(attachment);
 
+    const prevHostConnected = room.hostConnected;
+    const prevExpiresAt = room.expiresAt;
+
     room.hostConnected = true;
     await this.removeAlarmTask(HOST_DISCONNECT_TASK_KEY);
 
@@ -364,7 +501,22 @@ export class Room extends DurableObject {
     }
 
     this.sendEvent(ws, { type: 'HOST_AUTHENTICATED' });
-    this.saveRoom(room);
+
+    const changed =
+      !prevHostConnected || room.expiresAt !== prevExpiresAt;
+    if (changed) {
+      const revision = this.persistRoom(room);
+      this.sendEvent(ws, { type: 'ROOM_STATE', room });
+      this.broadcastExcept(ws, {
+        type: 'ROOM_HOST_CONNECTION',
+        revision,
+        hostConnected: room.hostConnected,
+        expiresAt: room.expiresAt,
+      });
+    } else {
+      this.sendEvent(ws, { type: 'ROOM_STATE', room });
+    }
+
     this.syncSocketWithGameState(ws, room, 'HOST');
   }
 
@@ -424,7 +576,8 @@ export class Room extends DurableObject {
       return;
     }
 
-    const eligibleCount = this.getEligiblePlayers(room).length;
+    const eligibleCount =
+      game.eligiblePlayerIds?.length ?? this.getEligiblePlayers(room).length;
     const activeEndsAt =
       game.phaseEndsAt ??
       game.questionStartedAt +
@@ -495,22 +648,83 @@ export class Room extends DurableObject {
 
     const room = this.getState();
     if (!room) {
-      return this.sendError(ws, 'Room not found');
+      return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
     }
     if (room.status !== 'WAITING') {
       return this.sendError(ws, 'Game already started', 'GAME_ALREADY_STARTED');
     }
 
+    await this.launchNewGame(ws, room);
+  }
+
+  private async playAgain(ws: WebSocket): Promise<void> {
+    if (!this.isHost(ws)) {
+      return this.sendError(ws, 'Unauthorized', 'UNAUTHORIZED_ACTION');
+    }
+
+    const room = this.getState();
+    if (!room) {
+      return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
+    }
+    if (room.status !== 'FINISHED') {
+      return this.sendError(ws, 'Invalid game phase', 'INVALID_GAME_PHASE');
+    }
+
+    const prevGame = this.getGameState();
+    this.pruneExpiredPlayers(room);
+    await this.launchNewGame(ws, room, prevGame?.quizId);
+  }
+
+  private async returnToLobby(ws: WebSocket): Promise<void> {
+    if (!this.isHost(ws)) {
+      return this.sendError(ws, 'Unauthorized', 'UNAUTHORIZED_ACTION');
+    }
+
+    const room = this.getState();
+    if (!room) {
+      return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
+    }
+    if (room.status !== 'FINISHED') {
+      return this.sendError(ws, 'Invalid game phase', 'INVALID_GAME_PHASE');
+    }
+
+    await this.removeAlarmTask(FINISHED_ROOM_TASK_KEY);
+    await this.removeAlarmTask(GAME_PHASE_TASK_KEY);
+
+    this.pruneExpiredPlayers(room);
+    room.players = room.players.map((player) => ({
+      ...player,
+      ...createDefaultPlayerStats(),
+    }));
+    room.status = 'WAITING';
+    room.expiresAt = null;
+
+    const meta = this.getOrCreateMeta();
+    meta.finishedAt = null;
+    this.ctx.storage.kv.put('roomMeta', meta);
+    this.ctx.storage.kv.delete('game');
+
+    this.saveAndBroadcastFullRoom(room);
+  }
+
+  private async launchNewGame(
+    ws: WebSocket,
+    room: RoomState,
+    preferredQuizId?: string
+  ): Promise<void> {
     const eligible = this.getEligiblePlayers(room);
     if (eligible.length === 0) {
       return this.sendError(ws, 'No players in room', 'NO_PLAYERS');
     }
 
-    const quiz = await this.quizRepository.getDefaultQuiz();
+    const quiz = await this.resolveQuizForRoom(preferredQuizId);
     const firstQuestion = quiz.questions[0];
     if (!firstQuestion) {
-      return this.sendError(ws, 'Quiz has no questions');
+      return this.sendError(ws, 'Quiz has no questions', 'QUIZ_EMPTY');
     }
+
+    await this.removeAlarmTask(FINISHED_ROOM_TASK_KEY);
+    await this.removeAlarmTask(GAME_PHASE_TASK_KEY);
 
     const now = Date.now();
     const endsAt = now + GAME_COUNTDOWN_MS;
@@ -520,6 +734,12 @@ export class Room extends DurableObject {
       ...player,
       ...createDefaultPlayerStats(),
     }));
+    room.status = 'PLAYING';
+    room.expiresAt = room.hostConnected ? null : room.expiresAt;
+
+    const meta = this.getOrCreateMeta();
+    meta.finishedAt = null;
+    this.ctx.storage.kv.put('roomMeta', meta);
 
     const game: ServerGameState = {
       gameInstanceId,
@@ -532,14 +752,14 @@ export class Room extends DurableObject {
       phaseStartedAt: now,
       phaseEndsAt: endsAt,
       questionStartedAt: 0,
+      eligiblePlayerIds: [],
       answers: {},
       results: [],
       lastPlayerResults: {},
     };
 
-    room.status = 'PLAYING';
     this.saveGameState(game);
-    this.saveRoom(room);
+    this.saveAndBroadcastFullRoom(room);
 
     this.broadcast({
       type: 'GAME_STARTED',
@@ -556,7 +776,6 @@ export class Room extends DurableObject {
       phaseEndsAt: endsAt,
     });
 
-    const meta = this.getOrCreateMeta();
     await this.upsertAlarmTask(GAME_PHASE_TASK_KEY, {
       kind: 'GAME_COUNTDOWN_END',
       instanceId: meta.instanceId,
@@ -566,8 +785,28 @@ export class Room extends DurableObject {
     });
   }
 
+  private pruneExpiredPlayers(room: RoomState): void {
+    const sessions = this.getPlayerSessions();
+    const now = Date.now();
+    let sessionsDirty = false;
+
+    for (const [playerId, rec] of Object.entries(sessions)) {
+      if (rec.expiresAt !== null && rec.expiresAt <= now) {
+        delete sessions[playerId];
+        sessionsDirty = true;
+      }
+    }
+    if (sessionsDirty) {
+      this.savePlayerSessions(sessions);
+    }
+
+    room.players = room.players.filter(
+      (player) => player.connected || player.id in sessions
+    );
+  }
+
   private async startQuestionPreview(
-    room: RoomState,
+    _room: RoomState,
     game: ServerGameState
   ): Promise<void> {
     const now = Date.now();
@@ -576,6 +815,7 @@ export class Room extends DurableObject {
     game.phase = 'QUESTION_PREVIEW';
     game.phaseStartedAt = now;
     game.phaseEndsAt = endsAt;
+    game.eligiblePlayerIds = [];
     game.answers = {};
     this.saveGameState(game);
 
@@ -610,11 +850,15 @@ export class Room extends DurableObject {
       game.activeQuestion.timeLimitSeconds
     );
     const endsAt = now + durationMs;
+    const eligiblePlayerIds = this.getEligiblePlayers(room).map(
+      (player) => player.id
+    );
 
     game.phase = 'QUESTION_ACTIVE';
     game.phaseStartedAt = now;
     game.phaseEndsAt = endsAt;
     game.questionStartedAt = now;
+    game.eligiblePlayerIds = eligiblePlayerIds;
     this.saveGameState(game);
 
     this.broadcast({
@@ -626,7 +870,7 @@ export class Room extends DurableObject {
       serverTime: now,
       phaseStartedAt: now,
       phaseEndsAt: endsAt,
-      eligibleCount: this.getEligiblePlayers(room).length,
+      eligibleCount: eligiblePlayerIds.length,
     });
 
     const meta = this.getOrCreateMeta();
@@ -675,7 +919,7 @@ export class Room extends DurableObject {
     }
 
     const game = this.getGameState();
-    if (!game || game.phase !== 'QUESTION_ACTIVE') {
+    if (!game || this.isEndingQuestion || game.phase !== 'QUESTION_ACTIVE') {
       return this.sendAnswerRejected(
         ws,
         'QUESTION_NOT_ACTIVE',
@@ -721,6 +965,13 @@ export class Room extends DurableObject {
       answeredAt: serverNow,
       responseTimeMs,
     };
+
+    const eligibleIds = game.eligiblePlayerIds ?? [];
+    if (!eligibleIds.includes(session.playerId)) {
+      eligibleIds.push(session.playerId);
+      game.eligiblePlayerIds = eligibleIds;
+    }
+
     this.saveGameState(game);
 
     this.sendEvent(ws, {
@@ -731,13 +982,12 @@ export class Room extends DurableObject {
       serverTime: serverNow,
     });
 
-    const eligible = this.getEligiblePlayers(room);
     const answeredCount = Object.keys(game.answers).length;
     this.sendToHosts({
       type: 'ANSWER_PROGRESS',
       questionId,
       answeredCount,
-      eligibleCount: eligible.length,
+      eligibleCount: eligibleIds.length,
     });
 
     await this.checkAutoEndQuestion(room, game);
@@ -769,11 +1019,13 @@ export class Room extends DurableObject {
     room: RoomState,
     game: ServerGameState
   ): Promise<void> {
-    if (game.phase !== 'QUESTION_ACTIVE') return;
-    const eligible = this.getEligiblePlayers(room);
+    if (game.phase !== 'QUESTION_ACTIVE' || this.isEndingQuestion) return;
+    const eligibleIds =
+      game.eligiblePlayerIds ??
+      this.getEligiblePlayers(room).map((player) => player.id);
     if (
-      eligible.length > 0 &&
-      eligible.every((player) => player.id in game.answers)
+      eligibleIds.length > 0 &&
+      eligibleIds.every((playerId) => playerId in game.answers)
     ) {
       await this.endCurrentQuestion(room, game, 'ALL_ANSWERED');
     }
@@ -792,6 +1044,7 @@ export class Room extends DurableObject {
       return;
     }
     this.isEndingQuestion = true;
+    game.phase = 'QUESTION_RESULTS';
 
     try {
       await this.removeAlarmTask(GAME_PHASE_TASK_KEY);
@@ -925,7 +1178,7 @@ export class Room extends DurableObject {
       game.results.push(result);
       game.lastPlayerResults = playerResults;
       this.saveGameState(game);
-      this.saveRoom(room);
+      this.saveAndBroadcastFullRoom(room);
 
       for (const socket of this.ctx.getWebSockets()) {
         if (socket.readyState !== WebSocket.OPEN) continue;
@@ -965,9 +1218,7 @@ export class Room extends DurableObject {
       return this.sendError(ws, 'Invalid game phase', 'INVALID_GAME_PHASE');
     }
 
-    const quiz =
-      (await this.quizRepository.getQuizById(game.quizId)) ??
-      (await this.quizRepository.getDefaultQuiz());
+    const quiz = await this.resolveQuizForRoom(game.quizId);
 
     const nextIndex = game.questionIndex + 1;
     if (nextIndex >= quiz.questions.length) {
@@ -1011,7 +1262,7 @@ export class Room extends DurableObject {
       runAt: expiresAt,
     });
 
-    this.saveRoom(room);
+    this.saveAndBroadcastFullRoom(room);
     return expiresAt;
   }
 
@@ -1020,16 +1271,18 @@ export class Room extends DurableObject {
       return this.sendError(ws, 'Unauthorized', 'UNAUTHORIZED_ACTION');
     }
     const room = this.getState();
-    if (!room) return this.sendError(ws, 'Room not found');
+    if (!room) return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
     if (room.status !== 'WAITING') {
       return this.sendError(ws, 'Game already started', 'GAME_ALREADY_STARTED');
     }
     const player = room.players.find((candidate) => candidate.id === playerId);
-    if (!player) return this.sendError(ws, 'Player not found');
+    if (!player) return this.sendError(ws, 'Player not found', 'INVALID_INPUT');
 
     const sessions = this.getPlayerSessions();
-    delete sessions[playerId];
-    this.savePlayerSessions(sessions);
+    if (playerId in sessions) {
+      delete sessions[playerId];
+      this.savePlayerSessions(sessions);
+    }
     await this.removeAlarmTask(`player:${playerId}`);
 
     for (const socket of this.ctx.getWebSockets()) {
@@ -1046,7 +1299,13 @@ export class Room extends DurableObject {
     room.players = room.players.filter(
       (candidate) => candidate.id !== playerId
     );
-    this.saveRoom(room);
+    const revision = this.persistRoom(room);
+    this.broadcast({
+      type: 'ROOM_PLAYER_LEFT',
+      revision,
+      playerId,
+      removed: true,
+    });
   }
 
   private async leaveRoom(ws: WebSocket): Promise<void> {
@@ -1061,30 +1320,59 @@ export class Room extends DurableObject {
     }
 
     const sessions = this.getPlayerSessions();
-    delete sessions[session.playerId];
-    this.savePlayerSessions(sessions);
+    if (session.playerId in sessions) {
+      delete sessions[session.playerId];
+      this.savePlayerSessions(sessions);
+    }
     await this.removeAlarmTask(`player:${session.playerId}`);
 
     const room = this.getState();
     if (!room) return;
 
-    if (room.status === 'WAITING') {
+    const removed = room.status === 'WAITING';
+    let changed = false;
+
+    if (removed) {
+      const before = room.players.length;
       room.players = room.players.filter(
         (player) => player.id !== session.playerId
       );
+      changed = room.players.length !== before;
     } else {
       const player = room.players.find(
         (candidate) => candidate.id === session.playerId
       );
-      if (player) {
+      if (player && player.connected) {
         player.connected = false;
+        changed = true;
       }
     }
 
-    this.saveRoom(room);
+    if (changed) {
+      const revision = this.persistRoom(room);
+      this.broadcast({
+        type: 'ROOM_PLAYER_LEFT',
+        revision,
+        playerId: session.playerId,
+        removed,
+      });
+    }
 
     const game = this.getGameState();
-    if (room.status === 'PLAYING' && game) {
+    if (room.status === 'PLAYING' && game?.phase === 'QUESTION_ACTIVE') {
+      const eligibleIds = game.eligiblePlayerIds ?? [];
+      if (eligibleIds.includes(session.playerId)) {
+        game.eligiblePlayerIds = eligibleIds.filter(
+          (id) => id !== session.playerId
+        );
+        this.saveGameState(game);
+        this.sendToHosts({
+          type: 'ANSWER_PROGRESS',
+          questionId: game.activeQuestion.id,
+          answeredCount: Object.keys(game.answers).length,
+          eligibleCount: game.eligiblePlayerIds.length,
+        });
+      }
       await this.checkAutoEndQuestion(room, game);
     }
   }
@@ -1108,8 +1396,6 @@ export class Room extends DurableObject {
     );
     if (!player) return;
 
-    player.connected = false;
-
     const expiresAt = Date.now() + PLAYER_RECONNECT_TIMEOUT_MS;
     const sessions = this.getPlayerSessions();
     if (sessions[session.playerId]) {
@@ -1124,11 +1410,15 @@ export class Room extends DurableObject {
       });
     }
 
-    this.saveRoom(room);
-
-    const game = this.getGameState();
-    if (room.status === 'PLAYING' && game) {
-      await this.checkAutoEndQuestion(room, game);
+    if (player.connected) {
+      player.connected = false;
+      const revision = this.persistRoom(room);
+      this.broadcast({
+        type: 'ROOM_PLAYER_CONNECTION',
+        revision,
+        playerId: player.id,
+        connected: false,
+      });
     }
   }
 
@@ -1136,6 +1426,8 @@ export class Room extends DurableObject {
     const room = this.getState();
     if (!room) return;
 
+    const wasConnected = room.hostConnected;
+    const prevExpiresAt = room.expiresAt;
     room.hostConnected = false;
 
     if (room.status !== 'FINISHED') {
@@ -1149,7 +1441,15 @@ export class Room extends DurableObject {
       });
     }
 
-    this.saveRoom(room);
+    if (wasConnected || room.expiresAt !== prevExpiresAt) {
+      const revision = this.persistRoom(room);
+      this.broadcast({
+        type: 'ROOM_HOST_CONNECTION',
+        revision,
+        hostConnected: room.hostConnected,
+        expiresAt: room.expiresAt,
+      });
+    }
   }
 
   private async closeRoom(reason: RoomClosedReason): Promise<void> {
@@ -1191,6 +1491,9 @@ export class Room extends DurableObject {
   }
 
   override async alarm(): Promise<void> {
+    if ((this.env as { ENVIRONMENT?: string })?.ENVIRONMENT === 'development') {
+      this.debugMetrics.alarmsExecuted++;
+    }
     const now = Date.now();
     const room = this.getState();
     const meta = this.ctx.storage.kv.get<RoomMeta>('roomMeta');
@@ -1207,6 +1510,8 @@ export class Room extends DurableObject {
     let roomDirty = false;
     let sessionsDirty = false;
     let tasksDirty = false;
+    const expiredInWaiting: string[] = [];
+    const expiredInActiveGame: string[] = [];
     let pendingGameTransition: AlarmTask | null = null;
 
     for (const [key, task] of Object.entries(tasks)) {
@@ -1246,7 +1551,10 @@ export class Room extends DurableObject {
           );
           if (room.players.length !== beforeCount) {
             roomDirty = true;
+            expiredInWaiting.push(task.playerId);
           }
+        } else if (room.status === 'PLAYING') {
+          expiredInActiveGame.push(task.playerId);
         }
 
         delete tasks[key];
@@ -1272,14 +1580,49 @@ export class Room extends DurableObject {
       this.saveAlarmTasks(tasks);
     }
     if (roomDirty) {
-      this.saveRoom(room);
+      let rev = room.revision ?? 1;
+      rev += 1;
+      room.revision = rev;
+      this.ctx.storage.kv.put('room', room);
+      if (expiredInWaiting.length === 1) {
+        this.broadcast({
+          type: 'ROOM_PLAYER_LEFT',
+          revision: rev,
+          playerId: expiredInWaiting[0],
+          removed: true,
+        });
+      } else if (expiredInWaiting.length > 1) {
+        this.broadcast({ type: 'ROOM_STATE', room });
+      }
     }
 
     if (pendingGameTransition) {
       await this.executeGameAlarmTask(room, pendingGameTransition);
-    } else {
-      await this.scheduleNextAlarm(tasks);
+      return;
     }
+
+    if (expiredInActiveGame.length > 0) {
+      const game = this.getGameState();
+      if (game?.phase === 'QUESTION_ACTIVE' && game.eligiblePlayerIds) {
+        const expiredSet = new Set(expiredInActiveGame);
+        const filtered = game.eligiblePlayerIds.filter(
+          (id) => !expiredSet.has(id)
+        );
+        if (filtered.length !== game.eligiblePlayerIds.length) {
+          game.eligiblePlayerIds = filtered;
+          this.saveGameState(game);
+          this.sendToHosts({
+            type: 'ANSWER_PROGRESS',
+            questionId: game.activeQuestion.id,
+            answeredCount: Object.keys(game.answers).length,
+            eligibleCount: filtered.length,
+          });
+          await this.checkAutoEndQuestion(room, game);
+        }
+      }
+    }
+
+    await this.scheduleNextAlarm(tasks);
   }
 
   private async executeGameAlarmTask(
@@ -1443,9 +1786,15 @@ export class Room extends DurableObject {
     return diff === 0;
   }
 
-  private saveRoom(room: RoomState): void {
+  private persistRoom(room: RoomState): number {
+    const revision = (room.revision ?? 0) + 1;
+    room.revision = revision;
     this.ctx.storage.kv.put('room', room);
+    return revision;
+  }
 
+  private saveAndBroadcastFullRoom(room: RoomState): void {
+    this.persistRoom(room);
     this.broadcast({
       type: 'ROOM_STATE',
       room,
@@ -1504,13 +1853,99 @@ export class Room extends DurableObject {
     }
   }
 
+  private broadcastExcept(excluded: WebSocket, event: ServerEvent): void {
+    const message = JSON.stringify(event);
+
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket !== excluded && socket.readyState === WebSocket.OPEN) {
+        socket.send(message);
+      }
+    }
+  }
+
+  private checkRateLimit(
+    ws: WebSocket,
+    bucket: string,
+    rule: RateLimitRule
+  ): boolean {
+    let state = this.rateStates.get(ws);
+    if (!state) {
+      state = { buckets: new Map(), invalidCount: 0 };
+      this.rateStates.set(ws, state);
+    }
+
+    const now = Date.now();
+    const cutoff = now - rule.windowMs;
+    const prev = state.buckets.get(bucket) ?? [];
+    const active = prev.filter((ts) => ts > cutoff);
+
+    if (active.length >= rule.limit) {
+      state.buckets.set(bucket, active);
+      return false;
+    }
+
+    active.push(now);
+    state.buckets.set(bucket, active);
+    return true;
+  }
+
+  private recordInvalidMessage(ws: WebSocket): boolean {
+    let state = this.rateStates.get(ws);
+    if (!state) {
+      state = { buckets: new Map(), invalidCount: 0 };
+      this.rateStates.set(ws, state);
+    }
+    state.invalidCount += 1;
+    if (state.invalidCount >= MAX_INVALID_MESSAGES_PER_SOCKET) {
+      this.sendError(ws, 'Too many invalid messages', 'RATE_LIMITED');
+      try {
+        ws.close(4008, 'Too many invalid messages');
+      } catch {
+        // Already closed
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private isValidProtocolId(value: unknown): value is string {
+    return (
+      typeof value === 'string' &&
+      value.length > 0 &&
+      value.length <= MAX_PROTOCOL_ID_LENGTH
+    );
+  }
+
+  private utf8ByteLength(str: string): number {
+    if (str.length * 3 <= MAX_WS_MESSAGE_BYTES) {
+      return str.length;
+    }
+    return new TextEncoder().encode(str).byteLength;
+  }
+
   override async fetch(request: Request): Promise<Response> {
+    const runtimeEnv = (this.env ?? {}) as {
+      ENVIRONMENT?: string;
+      ALLOWED_HOSTS?: string;
+    };
+    const url = new URL(request.url);
+    const isDev = runtimeEnv.ENVIRONMENT !== 'production';
+    const origin = request.headers.get('Origin');
+    if (
+      !isAllowedWebSocketOrigin(origin, url, {
+        isDev,
+        envAllowedHosts: runtimeEnv.ALLOWED_HOSTS,
+      })
+    ) {
+      return new Response('Forbidden origin', { status: 403 });
+    }
+
     const room = this.getState();
 
     if (!room) {
       return Response.json(
         { error: 'Room not found' },
-        { status: 404 }
+        { status: 404, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
@@ -1518,6 +1953,24 @@ export class Room extends DurableObject {
       return new Response('Expected WebSocket', {
         status: 426,
       });
+    }
+
+    const activeSockets = this.ctx
+      .getWebSockets()
+      .filter(
+        (s) =>
+          s.readyState === WebSocket.OPEN ||
+          s.readyState === WebSocket.CONNECTING
+      );
+    if (activeSockets.length >= MAX_SOCKETS_PER_ROOM) {
+      return new Response('Room connection limit reached', { status: 503 });
+    }
+
+    const unauthenticatedCount = activeSockets.filter(
+      (s) => !this.getAttachment(s)
+    ).length;
+    if (unauthenticatedCount >= MAX_UNAUTHENTICATED_SOCKETS_PER_ROOM) {
+      return new Response('Too many pending connections', { status: 429 });
     }
 
     const pair = new WebSocketPair();
@@ -1542,71 +1995,155 @@ export class Room extends DurableObject {
     ws: WebSocket,
     message: string | ArrayBuffer
   ): Promise<void> {
-    if (typeof message !== 'string') return;
+    if (!this.checkRateLimit(ws, 'global', WS_RATE_LIMITS.globalBurst)) {
+      return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+    }
+
+    if (typeof message !== 'string') {
+      if (!this.recordInvalidMessage(ws)) {
+        this.sendError(ws, 'Invalid message format', 'INVALID_INPUT');
+      }
+      return;
+    }
+
+    if (this.utf8ByteLength(message) > MAX_WS_MESSAGE_BYTES) {
+      if (!this.recordInvalidMessage(ws)) {
+        this.sendError(ws, 'Message too large', 'INVALID_INPUT');
+      }
+      return;
+    }
 
     let event: unknown;
 
     try {
       event = JSON.parse(message);
     } catch {
-      return this.sendError(ws, 'Invalid JSON');
+      if (!this.recordInvalidMessage(ws)) {
+        this.sendError(ws, 'Invalid JSON', 'INVALID_INPUT');
+      }
+      return;
     }
 
-    if (!event || typeof event !== 'object' || !('type' in event)) {
-      return this.sendError(ws, 'Invalid event');
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      Array.isArray(event) ||
+      !('type' in event) ||
+      typeof (event as { type: unknown }).type !== 'string'
+    ) {
+      if (!this.recordInvalidMessage(ws)) {
+        this.sendError(ws, 'Invalid event', 'INVALID_INPUT');
+      }
+      return;
     }
 
-    switch (event.type) {
+    const payload = event as Record<string, unknown>;
+    switch (payload['type']) {
       case 'TIME_SYNC':
-        if (!('clientTime' in event) || typeof event.clientTime !== 'number') {
+        if (!this.checkRateLimit(ws, 'timeSync', WS_RATE_LIMITS.timeSync)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
+        if (
+          typeof payload['clientTime'] !== 'number' ||
+          !Number.isFinite(payload['clientTime'])
+        ) {
+          if (!this.recordInvalidMessage(ws)) {
+            this.sendError(ws, 'Invalid event', 'INVALID_INPUT');
+          }
           return;
         }
         this.sendEvent(ws, {
           type: 'TIME_SYNC',
-          clientTime: event.clientTime,
+          clientTime: payload['clientTime'],
           serverTime: Date.now(),
         });
         break;
 
+      case 'REQUEST_ROOM_STATE': {
+        if (!this.checkRateLimit(ws, 'resync', WS_RATE_LIMITS.resync)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
+        const room = this.getState();
+        if (!room) {
+          return this.sendError(ws, 'Room not found', 'ROOM_NOT_FOUND');
+        }
+        this.sendEvent(ws, { type: 'ROOM_STATE', room });
+        break;
+      }
+
       case 'UPDATE_AVATAR': {
+        if (!this.checkRateLimit(ws, 'updateAvatar', WS_RATE_LIMITS.updateAvatar)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         const session = this.getAttachment(ws);
         if (session?.role !== 'PLAYER') {
-          return this.sendError(ws, 'Solo puedes editar tu avatar.', 'UNAUTHORIZED_ACTION');
+          return this.sendError(
+            ws,
+            'Solo puedes editar tu avatar.',
+            'UNAUTHORIZED_ACTION'
+          );
         }
         const room = this.getState();
         if (!room || room.status !== 'WAITING') {
-          return this.sendError(ws, 'La partida ya comenzó.', 'INVALID_GAME_PHASE');
+          return this.sendError(
+            ws,
+            'La partida ya comenzó.',
+            'INVALID_GAME_PHASE'
+          );
         }
-        if (!('avatar' in event) || !isAvatar(event.avatar)) {
-          return this.sendError(ws, 'Avatar no válido.');
+        if (!isAvatar(payload['avatar'])) {
+          if (!this.recordInvalidMessage(ws)) {
+            this.sendError(ws, 'Avatar no válido.', 'INVALID_INPUT');
+          }
+          return;
         }
-        const player = room.players.find(p => p.id === session.playerId && p.connected);
-        if (!player) return this.sendError(ws, 'Jugador no disponible.');
-        const { character, accessory } = event.avatar;
+        const player = room.players.find(
+          (p) => p.id === session.playerId && p.connected
+        );
+        if (!player) {
+          return this.sendError(ws, 'Jugador no disponible.', 'INVALID_INPUT');
+        }
+        const { character, accessory } = payload['avatar'];
+        if (
+          player.avatar?.character === character &&
+          player.avatar?.accessory === accessory
+        ) {
+          return;
+        }
         player.avatar = { character, accessory };
-        this.saveRoom(room);
+        const revision = this.persistRoom(room);
+        this.broadcast({
+          type: 'ROOM_PLAYER_AVATAR_UPDATED',
+          revision,
+          playerId: player.id,
+          avatar: player.avatar,
+        });
         break;
       }
+
       case 'JOIN_ROOM':
-        if (
-          !('nickname' in event) ||
-          typeof event.nickname !== 'string'
-        ) {
-          return this.sendError(ws, 'Invalid nickname');
+        if (!this.checkRateLimit(ws, 'auth', WS_RATE_LIMITS.auth)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
         }
-        await this.joinRoom(ws, event.nickname);
+        await this.joinRoom(ws, payload['nickname']);
         break;
 
       case 'RESUME_SESSION':
+        if (!this.checkRateLimit(ws, 'auth', WS_RATE_LIMITS.auth)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         if (
-          !('playerId' in event) ||
-          typeof event.playerId !== 'string' ||
-          !('sessionToken' in event) ||
-          typeof event.sessionToken !== 'string'
+          !this.isValidProtocolId(payload['playerId']) ||
+          !this.isValidProtocolId(payload['sessionToken'])
         ) {
+          this.recordInvalidMessage(ws);
           return this.sendEvent(ws, { type: 'SESSION_EXPIRED' });
         }
-        await this.resumeSession(ws, event.playerId, event.sessionToken);
+        await this.resumeSession(
+          ws,
+          payload['playerId'],
+          payload['sessionToken']
+        );
         break;
 
       case 'LEAVE_ROOM':
@@ -1614,51 +2151,86 @@ export class Room extends DurableObject {
         break;
 
       case 'AUTH_HOST':
-        if (!('token' in event) || typeof event.token !== 'string') {
-          return this.sendError(ws, 'Invalid token', 'UNAUTHORIZED_ACTION');
+        if (!this.checkRateLimit(ws, 'auth', WS_RATE_LIMITS.auth)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
         }
-        await this.authenticateHost(ws, event.token);
+        if (!this.isValidProtocolId(payload['token'])) {
+          if (!this.recordInvalidMessage(ws)) {
+            this.sendError(ws, 'Invalid token', 'UNAUTHORIZED_ACTION');
+          }
+          return;
+        }
+        await this.authenticateHost(ws, payload['token']);
         break;
 
       case 'START_GAME':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         await this.startGame(ws);
         break;
 
-      case 'SUBMIT_ANSWER':
-        if (
-          !('questionId' in event) ||
-          typeof event.questionId !== 'string' ||
-          !('optionId' in event) ||
-          typeof event.optionId !== 'string'
-        ) {
-          return this.sendAnswerRejected(
-            ws,
-            'INVALID_QUESTION',
-            'Invalid question'
-          );
+      case 'PLAY_AGAIN':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
         }
-        await this.submitAnswer(ws, event.questionId, event.optionId);
+        await this.playAgain(ws);
+        break;
+
+      case 'RETURN_TO_LOBBY':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
+        await this.returnToLobby(ws);
+        break;
+
+      case 'SUBMIT_ANSWER':
+        if (!this.checkRateLimit(ws, 'submitAnswer', WS_RATE_LIMITS.submitAnswer)) {
+          return this.sendAnswerRejected(ws, 'RATE_LIMITED', 'Too many requests');
+        }
+        if (
+          !this.isValidProtocolId(payload['questionId']) ||
+          !this.isValidProtocolId(payload['optionId'])
+        ) {
+          if (!this.recordInvalidMessage(ws)) {
+            this.sendAnswerRejected(ws, 'INVALID_QUESTION', 'Invalid question');
+          }
+          return;
+        }
+        await this.submitAnswer(ws, payload['questionId'], payload['optionId']);
         break;
 
       case 'END_QUESTION':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         await this.endQuestionByHost(ws);
         break;
 
       case 'NEXT_QUESTION':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         await this.nextQuestion(ws);
         break;
 
       case 'KICK_PLAYER':
-        if (
-          !('playerId' in event) ||
-          typeof event.playerId !== 'string'
-        ) {
-          return this.sendError(ws, 'Invalid player ID');
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
         }
-        await this.kickPlayer(ws, event.playerId);
+        if (!this.isValidProtocolId(payload['playerId'])) {
+          if (!this.recordInvalidMessage(ws)) {
+            this.sendError(ws, 'Invalid player ID', 'INVALID_INPUT');
+          }
+          return;
+        }
+        await this.kickPlayer(ws, payload['playerId']);
         break;
 
       case 'CLOSE_ROOM':
+        if (!this.checkRateLimit(ws, 'hostAdmin', WS_RATE_LIMITS.hostAdmin)) {
+          return this.sendError(ws, 'Too many requests', 'RATE_LIMITED');
+        }
         if (!this.isHost(ws)) {
           return this.sendError(ws, 'Unauthorized', 'UNAUTHORIZED_ACTION');
         }
@@ -1666,7 +2238,9 @@ export class Room extends DurableObject {
         break;
 
       default:
-        this.sendError(ws, 'Unknown event');
+        if (!this.recordInvalidMessage(ws)) {
+          this.sendError(ws, 'Unknown event', 'INVALID_INPUT');
+        }
     }
   }
 
@@ -1690,4 +2264,3 @@ export class Room extends DurableObject {
     await this.handleDisconnect(ws);
   }
 }
-

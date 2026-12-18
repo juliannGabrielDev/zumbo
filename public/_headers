@@ -1,0 +1,25 @@
+# Activos generados con hash por Angular (`outputHashing: "all"`)
+/main-*.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/chunk-*.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/styles-*.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/media/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Activos estáticos sin hash en ruta (caché moderada con revalidación para evitar versiones obsoletas)
+/audio/music/*
+  Cache-Control: public, max-age=3600, must-revalidate
+
+/console.webp
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/zumbo.svg
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/favicon.ico
+  Cache-Control: public, max-age=86400, must-revalidate
