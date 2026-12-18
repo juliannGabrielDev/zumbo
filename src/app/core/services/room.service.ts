@@ -1,4 +1,3 @@
-import type { Avatar } from '../../../../shared/types/avatar';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import {
@@ -12,8 +11,10 @@ import {
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { PLAYER_RECONNECT_TIMEOUT_MS } from '../../../../shared/constants/room';
+import { isAvatar, type Avatar } from '../../../../shared/types/avatar';
 import type {
   ClientEvent,
+  GameErrorCode,
   RoomClosedReason,
   ServerEvent,
 } from '../../../../shared/types/events';
@@ -25,6 +26,7 @@ import type {
   QuestionResult,
 } from '../../../../shared/types/quiz';
 import type { RoomState } from '../../../../shared/types/room';
+import { validateAndNormalizeNickname } from '../../../../shared/utils/nickname';
 import { GameTimerService } from './game-timer.service';
 import {
   SessionStorageService,
@@ -56,6 +58,24 @@ const ROOM_CLOSED_MESSAGES: Record<RoomClosedReason, string> = {
   FINISHED_TIMEOUT: 'La sala finalizó y se cerró automáticamente.',
 };
 
+const ERROR_CODE_MESSAGES: Partial<Record<GameErrorCode, string>> = {
+  GAME_ALREADY_STARTED: 'La partida ya comenzó.',
+  GAME_NOT_STARTED: 'La partida aún no ha comenzado.',
+  NO_PLAYERS: 'Necesitas al menos un jugador para iniciar la partida.',
+  QUESTION_NOT_ACTIVE: 'La pregunta ya no está activa.',
+  QUESTION_EXPIRED: 'Se acabó el tiempo para responder.',
+  INVALID_QUESTION: 'La pregunta no coincide con la actual.',
+  INVALID_OPTION: 'La opción seleccionada no es válida.',
+  ALREADY_ANSWERED: 'Ya enviaste tu respuesta para esta pregunta.',
+  UNAUTHORIZED_ACTION: 'No tienes permisos para realizar esta acción.',
+  INVALID_GAME_PHASE: 'No es posible avanzar en esta fase.',
+  RATE_LIMITED: 'Demasiadas solicitudes seguidas. Espera un momento.',
+  ROOM_FULL: 'La sala está llena (máximo 30 participantes).',
+  NICKNAME_TAKEN: 'Ese apodo ya está en uso en esta sala.',
+  ROOM_NOT_FOUND: 'La sala ya no existe o expiró.',
+  QUIZ_EMPTY: 'El cuestionario no tiene preguntas disponibles.',
+};
+
 const SERVER_ERROR_MESSAGES: Record<string, string> = {
   'Room not found': 'No se encontró ninguna sala con ese PIN.',
   'Game already started': 'La partida ya comenzó.',
@@ -63,6 +83,8 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   'Nickname already taken': 'Ese apodo ya está en uso en esta sala.',
   'Nickname must contain between 2 and 20 characters':
     'Tu apodo debe tener entre 2 y 20 caracteres.',
+  'Nickname contains disallowed characters':
+    'Tu apodo contiene caracteres no permitidos.',
   'Host cannot join as player': 'El anfitrión no puede unirse como jugador.',
   'Already joined': 'Ya te uniste a esta sala.',
   'Already registered as player': 'Ya estás registrado como jugador.',
@@ -73,6 +95,11 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   'Player not found': 'No se encontró al jugador en la sala.',
   'Invalid JSON': 'Se envió una solicitud con formato inválido.',
   'Invalid event': 'Se envió un evento no válido.',
+  'Invalid message format': 'Formato de mensaje no válido.',
+  'Message too large': 'El mensaje enviado supera el tamaño permitido.',
+  'Too many requests': 'Demasiadas solicitudes seguidas. Espera un momento.',
+  'Too many invalid messages':
+    'Conexión cerrada por múltiples mensajes inválidos.',
   'Unknown event': 'Evento desconocido.',
   'Invalid nickname': 'El apodo no es válido.',
   'Invalid token': 'El token de anfitrión no es válido.',
@@ -84,6 +111,7 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   'Already answered': 'Ya enviaste tu respuesta para esta pregunta.',
   'Game not started': 'La partida aún no ha comenzado.',
   'Invalid game phase': 'No es posible avanzar en esta fase.',
+  'Quiz has no questions': 'El cuestionario no tiene preguntas disponibles.',
 };
 
 /**
@@ -181,6 +209,8 @@ export class RoomService implements OnDestroy {
   private reconnectStartedAt: number | null = null;
   private intentionalDisconnect = false;
   private isRestoringSession = false;
+  private currentRevision = 0;
+  private resyncPending = false;
 
   constructor() {
     if (this.isBrowser) {
@@ -247,17 +277,21 @@ export class RoomService implements OnDestroy {
     if (!this.isBrowser) return;
 
     const normalizedPin = pin.trim();
-    const normalizedNickname = nickname.trim().normalize('NFC');
-
     if (!PIN_PATTERN.test(normalizedPin)) {
       this._error.set('Escribe un PIN de seis dígitos.');
       return;
     }
 
-    if (normalizedNickname.length < 2 || normalizedNickname.length > 20) {
-      this._error.set('Tu nombre debe tener entre 2 y 20 caracteres.');
+    const nickCheck = validateAndNormalizeNickname(nickname);
+    if (!nickCheck.ok) {
+      this._error.set(
+        nickCheck.reason === 'CONTROL_CHARS'
+          ? 'Tu apodo contiene caracteres no permitidos.'
+          : 'Tu nombre debe tener entre 2 y 20 caracteres.'
+      );
       return;
     }
+    const normalizedNickname = nickCheck.nickname;
 
     this._loading.set(true);
     this._error.set(null);
@@ -315,6 +349,7 @@ export class RoomService implements OnDestroy {
 
     this.cleanupSocket(true);
     this.intentionalDisconnect = false;
+    this.resyncPending = false;
     this._pin.set(normalizedPin);
 
     if (this._connectionStatus() !== 'RECONNECTING') {
@@ -435,8 +470,46 @@ export class RoomService implements OnDestroy {
     this.send({ type: 'START_GAME' });
   }
 
+  /**
+   * Starts a rematch with the same PIN, quiz, players, and avatars (authenticated host only).
+   */
+  playAgain(): void {
+    if (!this.isHost()) {
+      this._error.set('Solo el anfitrión autenticado puede reiniciar la partida.');
+      return;
+    }
+    if (this._connectionStatus() !== 'CONNECTED') {
+      this._error.set('Espera a recuperar la conexión para volver a jugar.');
+      return;
+    }
+    this._error.set(null);
+    this.send({ type: 'PLAY_AGAIN' });
+  }
+
+  /**
+   * Returns a finished room back to the WAITING lobby preserving PIN and participants (host only).
+   */
+  returnToLobby(): void {
+    if (!this.isHost()) {
+      this._error.set('Solo el anfitrión autenticado puede volver al lobby.');
+      return;
+    }
+    if (this._connectionStatus() !== 'CONNECTED') {
+      this._error.set('Espera a recuperar la conexión para volver al lobby.');
+      return;
+    }
+    this._error.set(null);
+    this.send({ type: 'RETURN_TO_LOBBY' });
+  }
+
   updateAvatar(avatar: Avatar): void {
-    if (this._role() !== 'PLAYER' || this.room()?.status !== 'WAITING' || this.connectionStatus() !== 'CONNECTED') return;
+    if (
+      this._role() !== 'PLAYER' ||
+      this.room()?.status !== 'WAITING' ||
+      this.connectionStatus() !== 'CONNECTED'
+    ) {
+      return;
+    }
     this._error.set(null);
     this.send({ type: 'UPDATE_AVATAR', avatar });
   }
@@ -561,6 +634,8 @@ export class RoomService implements OnDestroy {
     this.reconnectAttempt = 0;
     this.reconnectStartedAt = null;
     this.isRestoringSession = false;
+    this.currentRevision = 0;
+    this.resyncPending = false;
 
     if (clearStorage) {
       this.sessionStorage.clear();
@@ -698,11 +773,108 @@ export class RoomService implements OnDestroy {
     }
   }
 
+  private applyIncrementalRoomUpdate(
+    revision: number,
+    updater: (room: RoomState) => RoomState
+  ): void {
+    const current = this._room();
+    if (!current) {
+      this.requestRoomSnapshot();
+      return;
+    }
+
+    if (this.currentRevision > 0) {
+      if (revision <= this.currentRevision) {
+        return;
+      }
+      if (revision !== this.currentRevision + 1) {
+        this.requestRoomSnapshot();
+        return;
+      }
+    }
+
+    this.currentRevision = revision;
+    this._room.set({
+      ...updater(current),
+      revision,
+    });
+  }
+
+  private requestRoomSnapshot(): void {
+    if (this.resyncPending) return;
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.resyncPending = true;
+      this.send({ type: 'REQUEST_ROOM_STATE' });
+    }
+  }
+
   private handleServerEvent(event: ServerEvent): void {
     switch (event.type) {
-      case 'ROOM_STATE':
+      case 'ROOM_STATE': {
+        const prevStatus = this._room()?.status;
+        this.currentRevision = event.room.revision ?? 0;
+        this.resyncPending = false;
         this._room.set(event.room);
         this._pin.set(event.room.pin);
+        if (
+          prevStatus &&
+          prevStatus !== 'WAITING' &&
+          event.room.status === 'WAITING'
+        ) {
+          this.resetGameState();
+        }
+        break;
+      }
+
+      case 'ROOM_PLAYER_JOINED':
+        this.applyIncrementalRoomUpdate(event.revision, (room) => {
+          const exists = room.players.some((p) => p.id === event.player.id);
+          return {
+            ...room,
+            players: exists
+              ? room.players.map((p) =>
+                  p.id === event.player.id ? event.player : p
+                )
+              : [...room.players, event.player],
+          };
+        });
+        break;
+
+      case 'ROOM_PLAYER_LEFT':
+        this.applyIncrementalRoomUpdate(event.revision, (room) => ({
+          ...room,
+          players: event.removed
+            ? room.players.filter((p) => p.id !== event.playerId)
+            : room.players.map((p) =>
+                p.id === event.playerId ? { ...p, connected: false } : p
+              ),
+        }));
+        break;
+
+      case 'ROOM_PLAYER_AVATAR_UPDATED':
+        this.applyIncrementalRoomUpdate(event.revision, (room) => ({
+          ...room,
+          players: room.players.map((p) =>
+            p.id === event.playerId ? { ...p, avatar: event.avatar } : p
+          ),
+        }));
+        break;
+
+      case 'ROOM_PLAYER_CONNECTION':
+        this.applyIncrementalRoomUpdate(event.revision, (room) => ({
+          ...room,
+          players: room.players.map((p) =>
+            p.id === event.playerId ? { ...p, connected: event.connected } : p
+          ),
+        }));
+        break;
+
+      case 'ROOM_HOST_CONNECTION':
+        this.applyIncrementalRoomUpdate(event.revision, (room) => ({
+          ...room,
+          hostConnected: event.hostConnected,
+          expiresAt: event.expiresAt,
+        }));
         break;
 
       case 'HOST_AUTHENTICATED': {
@@ -766,6 +938,7 @@ export class RoomService implements OnDestroy {
         break;
 
       case 'GAME_STARTED':
+        this.resetGameState();
         this._quizTitle.set(event.quizTitle);
         this._totalQuestions.set(event.totalQuestions);
         this._error.set(null);
@@ -836,7 +1009,7 @@ export class RoomService implements OnDestroy {
 
       case 'ANSWER_REJECTED':
         this._answerSubmitting.set(false);
-        this._error.set(this.translateServerError(event.message));
+        this._error.set(this.translateServerError(event.message, event.code));
         break;
 
       case 'ANSWER_PROGRESS':
@@ -868,8 +1041,11 @@ export class RoomService implements OnDestroy {
         break;
 
       case 'ERROR':
-        this._error.set(this.translateServerError(event.message));
-        if (event.message === 'Room not found') {
+        this._error.set(this.translateServerError(event.message, event.code));
+        if (
+          event.code === 'ROOM_NOT_FOUND' ||
+          event.message === 'Room not found'
+        ) {
           this.disconnect(true);
           this._error.set('La sala ya no existe o expiró.');
           this.navigateHome();
@@ -937,6 +1113,82 @@ export class RoomService implements OnDestroy {
       case 'ROOM_STATE':
         if (this.isValidRoomState(candidate['room'])) {
           return { type: 'ROOM_STATE', room: candidate['room'] };
+        }
+        return null;
+
+      case 'ROOM_PLAYER_JOINED':
+        if (
+          typeof candidate['revision'] === 'number' &&
+          candidate['player'] &&
+          typeof candidate['player'] === 'object'
+        ) {
+          return {
+            type: 'ROOM_PLAYER_JOINED',
+            revision: candidate['revision'],
+            player: candidate['player'] as Player,
+          };
+        }
+        return null;
+
+      case 'ROOM_PLAYER_LEFT':
+        if (
+          typeof candidate['revision'] === 'number' &&
+          typeof candidate['playerId'] === 'string' &&
+          typeof candidate['removed'] === 'boolean'
+        ) {
+          return {
+            type: 'ROOM_PLAYER_LEFT',
+            revision: candidate['revision'],
+            playerId: candidate['playerId'],
+            removed: candidate['removed'],
+          };
+        }
+        return null;
+
+      case 'ROOM_PLAYER_AVATAR_UPDATED':
+        if (
+          typeof candidate['revision'] === 'number' &&
+          typeof candidate['playerId'] === 'string' &&
+          isAvatar(candidate['avatar'])
+        ) {
+          return {
+            type: 'ROOM_PLAYER_AVATAR_UPDATED',
+            revision: candidate['revision'],
+            playerId: candidate['playerId'],
+            avatar: candidate['avatar'],
+          };
+        }
+        return null;
+
+      case 'ROOM_PLAYER_CONNECTION':
+        if (
+          typeof candidate['revision'] === 'number' &&
+          typeof candidate['playerId'] === 'string' &&
+          typeof candidate['connected'] === 'boolean'
+        ) {
+          return {
+            type: 'ROOM_PLAYER_CONNECTION',
+            revision: candidate['revision'],
+            playerId: candidate['playerId'],
+            connected: candidate['connected'],
+          };
+        }
+        return null;
+
+      case 'ROOM_HOST_CONNECTION':
+        if (
+          typeof candidate['revision'] === 'number' &&
+          typeof candidate['hostConnected'] === 'boolean'
+        ) {
+          return {
+            type: 'ROOM_HOST_CONNECTION',
+            revision: candidate['revision'],
+            hostConnected: candidate['hostConnected'],
+            expiresAt:
+              typeof candidate['expiresAt'] === 'number'
+                ? candidate['expiresAt']
+                : null,
+          };
         }
         return null;
 
@@ -1108,7 +1360,7 @@ export class RoomService implements OnDestroy {
         ) {
           return {
             type: 'ANSWER_REJECTED',
-            code: candidate['code'] as ServerEvent extends { type: 'ANSWER_REJECTED'; code: infer C } ? C : never,
+            code: candidate['code'] as GameErrorCode,
             message: candidate['message'],
           };
         }
@@ -1167,7 +1419,13 @@ export class RoomService implements OnDestroy {
 
       case 'ERROR':
         if (typeof candidate['message'] === 'string') {
-          return { type: 'ERROR', message: candidate['message'] };
+          return {
+            type: 'ERROR',
+            message: candidate['message'],
+            ...(typeof candidate['code'] === 'string'
+              ? { code: candidate['code'] as GameErrorCode }
+              : {}),
+          };
         }
         return null;
 
@@ -1189,11 +1447,21 @@ export class RoomService implements OnDestroy {
     );
   }
 
-  private translateServerError(message: string): string {
-    return SERVER_ERROR_MESSAGES[message] ?? (message || 'Ocurrió un error.');
+  private translateServerError(message: string, code?: GameErrorCode): string {
+    if (message && SERVER_ERROR_MESSAGES[message]) {
+      return SERVER_ERROR_MESSAGES[message];
+    }
+    if (code && ERROR_CODE_MESSAGES[code]) {
+      return ERROR_CODE_MESSAGES[code]!;
+    }
+    return message || 'Ocurrió un error.';
   }
 
-  private mapHttpError(action: 'create' | 'join', error: unknown, fallback: string): string {
+  private mapHttpError(
+    action: 'create' | 'join',
+    error: unknown,
+    fallback: string
+  ): string {
     if (error instanceof HttpErrorResponse) {
       if (error.status === 404 && action === 'create') {
         return fallback;
@@ -1221,4 +1489,3 @@ export class RoomService implements OnDestroy {
     return fallback;
   }
 }
-

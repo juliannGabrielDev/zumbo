@@ -70,14 +70,19 @@ describe('GameAudioService', () => {
   const stopAllSpy = vi.fn();
   const clearDedupePrefixSpy = vi.fn();
   const resetDedupeSpy = vi.fn();
-  const musicPlaySpy = vi.fn(async () => true);
-  const musicCrossfadeSpy = vi.fn(async () => true);
+  const musicPlaySpy = vi.fn(async (_id: string, _opts?: unknown) => true);
+  const musicCrossfadeSpy = vi.fn(
+    async (_id: string, _durationMs?: number, _opts?: unknown) => true,
+  );
   const musicStopSpy = vi.fn();
   const musicPreloadSpy = vi.fn();
   const dedupeSet = new Set<string>();
+  const unlocked = signal(true);
+  const mockCurrentTrack = signal<string | null>(null);
+  const mockMusicPlaying = signal(false);
 
   const mockAudioService = {
-    unlocked: signal(true).asReadonly(),
+    unlocked: unlocked.asReadonly(),
     settings: {
       effectiveMusicGain: () => 0.45,
     },
@@ -108,12 +113,30 @@ describe('GameAudioService', () => {
     hasDedupeKey: (k: string) => dedupeSet.has(k),
     markDedupeKey: (k: string) => dedupeSet.add(k),
     music: {
-      play: musicPlaySpy,
-      crossfade: musicCrossfadeSpy,
-      stop: musicStopSpy,
+      play: async (id: string, opts?: unknown) => {
+        const started = await musicPlaySpy(id, opts);
+        if (started) {
+          mockCurrentTrack.set(id);
+          mockMusicPlaying.set(true);
+        }
+        return started;
+      },
+      crossfade: async (id: string, durationMs?: number, opts?: unknown) => {
+        const started = await musicCrossfadeSpy(id, durationMs, opts);
+        if (started) {
+          mockCurrentTrack.set(id);
+          mockMusicPlaying.set(true);
+        }
+        return started;
+      },
+      stop: () => {
+        mockMusicPlaying.set(false);
+        mockCurrentTrack.set(null);
+        musicStopSpy();
+      },
       preload: musicPreloadSpy,
-      currentTrack: () => null,
-      playing: () => false,
+      currentTrack: mockCurrentTrack.asReadonly(),
+      playing: mockMusicPlaying.asReadonly(),
       getAvailableTrackIds: () =>
         new Set(['lobby', 'question-01', 'question-02', 'question-03', 'leaderboard', 'victory']),
     },
@@ -122,6 +145,11 @@ describe('GameAudioService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     dedupeSet.clear();
+    unlocked.set(true);
+    mockCurrentTrack.set(null);
+    mockMusicPlaying.set(false);
+    musicPlaySpy.mockResolvedValue(true);
+    musicCrossfadeSpy.mockResolvedValue(true);
     room.set(null);
     connectionStatus.set('CONNECTED');
     isHost.set(true);
@@ -392,5 +420,85 @@ describe('GameAudioService', () => {
     TestBed.flushEffects();
     expect(stopAllSpy).toHaveBeenCalled();
     expect(resetDedupeSpy).toHaveBeenCalled();
+  });
+
+  it('starts lobby music once even when ROOM_STATE arrives before HOST_AUTHENTICATED (AUD-005)', async () => {
+    TestBed.inject(GameAudioService);
+    isHost.set(false);
+    connectionStatus.set('CONNECTING');
+    room.set(makeRoom([], 'WAITING'));
+    TestBed.flushEffects();
+    expect(musicPlaySpy).not.toHaveBeenCalled();
+
+    connectionStatus.set('CONNECTED');
+    isHost.set(true);
+    TestBed.flushEffects();
+    await Promise.resolve();
+
+    expect(musicPlaySpy).toHaveBeenCalledTimes(1);
+    expect(musicPlaySpy).toHaveBeenCalledWith('lobby', expect.any(Object));
+    expect(musicPreloadSpy).toHaveBeenCalledWith('question-01');
+  });
+
+  it('starts lobby music when HOST_AUTHENTICATED arrives before ROOM_STATE on reload (AUD-005)', async () => {
+    TestBed.inject(GameAudioService);
+    connectionStatus.set('CONNECTING');
+    isHost.set(true);
+    TestBed.flushEffects();
+
+    connectionStatus.set('CONNECTED');
+    room.set(makeRoom([], 'WAITING'));
+    TestBed.flushEffects();
+    await Promise.resolve();
+
+    expect(musicPlaySpy).toHaveBeenCalledTimes(1);
+    expect(musicPlaySpy).toHaveBeenCalledWith('lobby', expect.any(Object));
+    expect(musicPreloadSpy).toHaveBeenCalledWith('question-01');
+  });
+
+  it('retains lobby music intent if browser blocks autoplay and retries once unlocked (AUD-005)', async () => {
+    TestBed.inject(GameAudioService);
+    unlocked.set(false);
+    musicPlaySpy.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    room.set(makeRoom([], 'WAITING'));
+    TestBed.flushEffects();
+    await Promise.resolve();
+    expect(musicPlaySpy).toHaveBeenCalledTimes(1);
+    expect(mockMusicPlaying()).toBe(false);
+
+    unlocked.set(true);
+    TestBed.flushEffects();
+    await Promise.resolve();
+    expect(musicPlaySpy).toHaveBeenCalledTimes(2);
+    expect(mockCurrentTrack()).toBe('lobby');
+    expect(mockMusicPlaying()).toBe(true);
+
+    // Subsequent player updates must not replay lobby track while it is already playing
+    room.set(makeRoom([{ id: 'p1', nickname: 'Ana' }], 'WAITING'));
+    TestBed.flushEffects();
+    expect(musicPlaySpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers lobby music after RECONNECTING -> CONNECTED without replaying join effects (AUD-005)', async () => {
+    TestBed.inject(GameAudioService);
+    room.set(makeRoom([], 'WAITING'));
+    TestBed.flushEffects();
+    await Promise.resolve();
+    musicPlaySpy.mockClear();
+
+    mockMusicPlaying.set(false);
+    mockCurrentTrack.set(null);
+    connectionStatus.set('RECONNECTING');
+    TestBed.flushEffects();
+
+    room.set(makeRoom([{ id: 'p1', nickname: 'Ana' }], 'WAITING'));
+    connectionStatus.set('CONNECTED');
+    TestBed.flushEffects();
+    await Promise.resolve();
+
+    expect(musicPlaySpy).toHaveBeenCalledTimes(1);
+    expect(musicPlaySpy).toHaveBeenCalledWith('lobby', expect.any(Object));
+    expect(playEffectSpy).not.toHaveBeenCalledWith('PLAYER_JOIN', expect.anything());
   });
 });

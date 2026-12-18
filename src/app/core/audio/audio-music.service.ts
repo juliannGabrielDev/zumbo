@@ -22,6 +22,11 @@ interface ActiveTrack {
   events: AbortController;
 }
 
+interface PreloadedTrack {
+  element: HTMLAudioElement;
+  events: AbortController;
+}
+
 const MIN_GAIN = 0.0001;
 
 /**
@@ -40,7 +45,7 @@ export class AudioMusicService implements OnDestroy {
   );
 
   private readonly failedTracks = new Set<MusicTrackId>();
-  private readonly preloadedElements = new Map<MusicTrackId, HTMLAudioElement>();
+  private readonly preloadedElements = new Map<MusicTrackId, PreloadedTrack>();
   private readonly _currentTrack = signal<MusicTrackId | null>(null);
   private readonly _playing = signal(false);
   private readonly _tracks = signal<readonly MusicTrackMeta[]>(this.snapshotTracks());
@@ -55,6 +60,8 @@ export class AudioMusicService implements OnDestroy {
   private loadGeneration = 0;
   private masterTrackVolume = 1;
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
+  private crossfadeTimer: ReturnType<typeof setTimeout> | null = null;
+  private crossfadeResolve: (() => void) | null = null;
 
   attachSink(ctx: AudioContext, destination: GainNode): void {
     this.ctx = ctx;
@@ -110,6 +117,7 @@ export class AudioMusicService implements OnDestroy {
 
     try {
       const el = new Audio();
+      const events = new AbortController();
       el.preload = 'metadata';
       el.src = track.src;
       el.addEventListener(
@@ -117,19 +125,21 @@ export class AudioMusicService implements OnDestroy {
         () => {
           this.recordDuration(id, el.duration);
         },
-        { once: true },
+        { once: true, signal: events.signal },
       );
       el.addEventListener(
         'error',
         () => {
+          events.abort();
           this.failedTracks.add(id);
           this.preloadedElements.delete(id);
+          this.disposeAudioElement(el);
           this._tracks.set(this.snapshotTracks());
         },
-        { once: true },
+        { once: true, signal: events.signal },
       );
       el.load();
-      this.preloadedElements.set(id, el);
+      this.preloadedElements.set(id, { element: el, events });
     } catch {
       this.failedTracks.add(id);
     }
@@ -146,6 +156,7 @@ export class AudioMusicService implements OnDestroy {
     }
 
     this.clearFadeTimer();
+    this.clearCrossfadeTimer();
 
     if (this.current?.id === id) {
       const active = this.current;
@@ -218,6 +229,7 @@ export class AudioMusicService implements OnDestroy {
   pause(): void {
     this.loadGeneration++;
     this.clearFadeTimer();
+    this.clearCrossfadeTimer();
     if (!this.current) return;
     try {
       this.current.element.pause();
@@ -230,6 +242,7 @@ export class AudioMusicService implements OnDestroy {
   stop(fadeOutMs = 0): void {
     this.loadGeneration++;
     this.clearFadeTimer();
+    this.clearCrossfadeTimer();
     if (!this.current) {
       this._playing.set(false);
       this._currentTrack.set(null);
@@ -240,6 +253,7 @@ export class AudioMusicService implements OnDestroy {
       const target = this.current;
       this.rampTrackGain(target, MIN_GAIN, fadeOutMs);
       this.fadeTimer = setTimeout(() => {
+        this.fadeTimer = null;
         if (this.current === target) {
           this.teardownCurrent();
         }
@@ -287,11 +301,19 @@ export class AudioMusicService implements OnDestroy {
       });
     }
 
+    this.clearCrossfadeTimer();
     const generation = ++this.loadGeneration;
     if (this.current && this.current.id !== nextId) {
       const fadeHalf = Math.max(80, Math.floor(durationMs / 2));
       this.fadeOut(fadeHalf);
-      await new Promise((resolve) => setTimeout(resolve, fadeHalf));
+      await new Promise<void>((resolve) => {
+        this.crossfadeResolve = resolve;
+        this.crossfadeTimer = setTimeout(() => {
+          this.crossfadeTimer = null;
+          this.crossfadeResolve = null;
+          resolve();
+        }, fadeHalf);
+      });
       if (generation !== this.loadGeneration) {
         return false;
       }
@@ -322,6 +344,10 @@ export class AudioMusicService implements OnDestroy {
 
   ngOnDestroy(): void {
     this.stop(0);
+    for (const preloaded of this.preloadedElements.values()) {
+      preloaded.events.abort();
+      this.disposeAudioElement(preloaded.element);
+    }
     this.preloadedElements.clear();
   }
 
@@ -334,8 +360,9 @@ export class AudioMusicService implements OnDestroy {
     try {
       const cached = this.preloadedElements.get(id);
       this.preloadedElements.delete(id);
+      cached?.events.abort();
 
-      const element = cached ?? new Audio(meta.src);
+      const element = cached?.element ?? new Audio(meta.src);
       element.loop = options.loop ?? meta.loop;
       element.preload = 'auto';
       element.currentTime = 0;
@@ -468,14 +495,7 @@ export class AudioMusicService implements OnDestroy {
 
     // Abort listeners before clearing src so element.load() does not trigger an error event
     target.events.abort();
-
-    try {
-      target.element.pause();
-      target.element.removeAttribute('src');
-      target.element.load();
-    } catch {
-      // Ignore cleanup errors
-    }
+    this.disposeAudioElement(target.element);
 
     try {
       target.sourceNode?.disconnect();
@@ -485,10 +505,32 @@ export class AudioMusicService implements OnDestroy {
     }
   }
 
+  private disposeAudioElement(element: HTMLAudioElement): void {
+    try {
+      element.pause();
+      element.removeAttribute?.('src');
+      element.load();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
   private clearFadeTimer(): void {
     if (this.fadeTimer !== null) {
       clearTimeout(this.fadeTimer);
       this.fadeTimer = null;
+    }
+  }
+
+  private clearCrossfadeTimer(): void {
+    if (this.crossfadeTimer !== null) {
+      clearTimeout(this.crossfadeTimer);
+      this.crossfadeTimer = null;
+    }
+    if (this.crossfadeResolve) {
+      const resolve = this.crossfadeResolve;
+      this.crossfadeResolve = null;
+      resolve();
     }
   }
 }

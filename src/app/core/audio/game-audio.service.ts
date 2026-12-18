@@ -42,6 +42,7 @@ export class GameAudioService implements OnDestroy {
   private lastRoomStatus: string | null = null;
   private previousLeaderId: string | null = null;
   private wasReconnecting = false;
+  private lobbyPlayPending = false;
   private readonly scheduledTimers = new Map<
     AudioScope,
     Set<ReturnType<typeof setTimeout>>
@@ -57,7 +58,7 @@ export class GameAudioService implements OnDestroy {
       const isHost = this.roomService.isHost();
       const unlocked = this.audio.unlocked?.() ?? true;
 
-      if (status === 'RECONNECTING' || status === 'CONNECTING') {
+      if (status === 'RECONNECTING') {
         this.wasReconnecting = true;
       }
 
@@ -81,6 +82,10 @@ export class GameAudioService implements OnDestroy {
       if (startedFromNonPlaying) {
         this.gameEpoch++;
         this.previousLeaderId = null;
+        this.lobbyPlayPending = false;
+        this.cancelScopeTimers('podium');
+        this.audio.stopScope('podium');
+        this.audio.music.stop(PHASE_MUSIC_MIX.victory.fadeOutMs);
       }
 
       if (pinChanged || returnedToLobby) {
@@ -100,6 +105,7 @@ export class GameAudioService implements OnDestroy {
           this.gameEpoch++;
         }
         if (room.status === 'WAITING' && isHost) {
+          this.lobbyPlayPending = true;
           untracked(() => this.startLobbyMusicAndPreload());
         }
         return;
@@ -112,13 +118,21 @@ export class GameAudioService implements OnDestroy {
         this.wasReconnecting = false;
         this.knownPlayerIds = new Set(room.players.map((p) => p.id));
         untracked(() => this.syncCurrentPhaseDedupe(room.pin));
+        if (room.status === 'WAITING' && isHost) {
+          this.lobbyPlayPending = true;
+          untracked(() => this.startLobbyMusicAndPreload());
+        }
         return;
       }
 
       if (status !== 'CONNECTED') return;
 
-      // Ensure lobby music starts once unlocked or on initial WAITING snapshot
-      if (room.status === 'WAITING' && isHost && unlocked) {
+      // Ensure lobby music starts once host authenticates, on reload, or once browser unlocks autoplay
+      if (
+        room.status === 'WAITING' &&
+        isHost &&
+        (unlocked || this.lobbyPlayPending || this.audio.music.currentTrack?.() !== 'lobby')
+      ) {
         untracked(() => this.startLobbyMusicAndPreload());
       }
 
@@ -471,6 +485,7 @@ export class GameAudioService implements OnDestroy {
     this.lastRoomStatus = null;
     this.previousLeaderId = null;
     this.wasReconnecting = false;
+    this.lobbyPlayPending = false;
   }
 
   ngOnDestroy(): void {
@@ -482,11 +497,16 @@ export class GameAudioService implements OnDestroy {
       this.audio.music.currentTrack?.() !== 'lobby' ||
       !this.audio.music.playing?.()
     ) {
-      void this.audio.music.play('lobby', {
+      const playPromise = this.audio.music.play('lobby', {
         loop: true,
         volume: PHASE_MUSIC_MIX.lobby.volume,
         fadeInMs: PHASE_MUSIC_MIX.lobby.fadeInMs,
       });
+      void playPromise?.then?.((started) => {
+        this.lobbyPlayPending = !started;
+      });
+    } else {
+      this.lobbyPlayPending = false;
     }
     const total = Math.max(1, this.roomService.totalQuestions?.() ?? 1);
     this.preloadQuestionTrack(0, total);

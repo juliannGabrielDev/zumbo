@@ -545,5 +545,138 @@ describe('RoomService', () => {
     expect(service.playerResult()?.isCorrect).toBe(true);
     expect(service.leaderboard().length).toBe(1);
   });
+
+  it('applies incremental room updates in monotonic revision order and requests full snapshot on revision gap', async () => {
+    const promise = service.createRoom();
+    const req = httpMock.expectOne('/api/rooms');
+    req.flush({ pin: '123456', hostToken: 'host-secret' });
+    await promise;
+
+    const socket = MockWebSocket.instances[0];
+    socket.triggerOpen();
+    socket.triggerMessage({ type: 'HOST_AUTHENTICATED' });
+    socket.triggerMessage({
+      type: 'ROOM_STATE',
+      room: {
+        pin: '123456',
+        status: 'WAITING',
+        players: [],
+        maxPlayers: 30,
+        hostConnected: true,
+        createdAt: Date.now(),
+        expiresAt: null,
+        revision: 1,
+      },
+    });
+
+    const playerBase = {
+      id: 'p-1',
+      nickname: 'Ana',
+      score: 0,
+      connected: true,
+      lastQuestionPoints: 0,
+      lastAnswerPoints: 0,
+      lastStreakBonus: 0,
+      streak: 0,
+      bestStreak: 0,
+      correctAnswers: 0,
+      incorrectAnswers: 0,
+      unansweredCount: 0,
+      totalCorrectTimeMs: 0,
+      rank: null,
+      previousRank: null,
+      rankDelta: 0,
+    };
+
+    socket.triggerMessage({
+      type: 'ROOM_PLAYER_JOINED',
+      revision: 2,
+      player: playerBase,
+    });
+    expect(service.room()?.players.map((p) => p.nickname)).toEqual(['Ana']);
+    expect(service.room()?.revision).toBe(2);
+
+    socket.triggerMessage({
+      type: 'ROOM_PLAYER_CONNECTION',
+      revision: 3,
+      playerId: 'p-1',
+      connected: false,
+    });
+    expect(service.room()?.players[0].connected).toBe(false);
+
+    // Gap: revision jumps from 3 to 5 -> requests full ROOM_STATE
+    socket.triggerMessage({
+      type: 'ROOM_PLAYER_LEFT',
+      revision: 5,
+      playerId: 'p-1',
+      removed: true,
+    });
+    expect(socket.sent).toContain(JSON.stringify({ type: 'REQUEST_ROOM_STATE' }));
+    expect(service.room()?.players.length).toBe(1);
+
+    socket.triggerMessage({
+      type: 'ROOM_STATE',
+      room: {
+        pin: '123456',
+        status: 'WAITING',
+        players: [],
+        maxPlayers: 30,
+        hostConnected: true,
+        createdAt: Date.now(),
+        expiresAt: null,
+        revision: 5,
+      },
+    });
+    expect(service.room()?.players.length).toBe(0);
+    expect(service.room()?.revision).toBe(5);
+  });
+
+  it('normalizes nicknames locally, preserves server error codes, and handles PLAY_AGAIN / RETURN_TO_LOBBY', async () => {
+    const joinPromise = service.joinRoom('654321', '  María   José  🔥  ');
+    const joinReq = httpMock.expectOne('/api/rooms/654321');
+    joinReq.flush({ pin: '654321', status: 'WAITING', players: [], maxPlayers: 30 });
+    await joinPromise;
+
+    const playerSocket = MockWebSocket.instances[0];
+    playerSocket.triggerOpen();
+    expect(playerSocket.sent).toContain(
+      JSON.stringify({ type: 'JOIN_ROOM', nickname: 'María José 🔥' }),
+    );
+
+    playerSocket.triggerMessage({
+      type: 'ERROR',
+      code: 'NICKNAME_TAKEN',
+      message: 'Unhandled raw message',
+    });
+    expect(service.error()).toBe('Ese apodo ya está en uso en esta sala.');
+    service.disconnect(true);
+
+    const hostPromise = service.createRoom();
+    const hostReq = httpMock.expectOne('/api/rooms');
+    hostReq.flush({ pin: '777888', hostToken: 'host-secret' });
+    await hostPromise;
+
+    const hostSocket = MockWebSocket.instances[1];
+    hostSocket.triggerOpen();
+    hostSocket.triggerMessage({ type: 'HOST_AUTHENTICATED' });
+    hostSocket.triggerMessage({
+      type: 'ROOM_STATE',
+      room: {
+        pin: '777888',
+        status: 'FINISHED',
+        players: [],
+        maxPlayers: 30,
+        hostConnected: true,
+        createdAt: Date.now(),
+        expiresAt: null,
+        revision: 10,
+      },
+    });
+
+    service.playAgain();
+    service.returnToLobby();
+    expect(hostSocket.sent).toContain(JSON.stringify({ type: 'PLAY_AGAIN' }));
+    expect(hostSocket.sent).toContain(JSON.stringify({ type: 'RETURN_TO_LOBBY' }));
+  });
 });
 
