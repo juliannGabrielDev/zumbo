@@ -1,0 +1,2 @@
+scenario,runIndex,durationMs,connAttempted,connSucceeded,connRejected,unexpectedDisconnects,answersAccepted,answersLost,wsMessagesIn,wsMessagesOut,wsBytesIn,wsBytesOut,roomStateFull,incrementalEvents,kvReads,kvWrites,alarmsExecuted,answerP50Ms,answerP95Ms,answerP99Ms,errorsCount
+I,1,2745.26,31,31,0,0,0,0,9858,332,1736920,23468,32,9795,0,0,0,0,0,0,0

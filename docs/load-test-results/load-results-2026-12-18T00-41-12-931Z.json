@@ -1,0 +1,134 @@
+[
+  {
+    "scenario": "I",
+    "runIndex": 1,
+    "summary": {
+      "durationMs": 2745.26,
+      "connections": {
+        "attempted": 31,
+        "succeeded": 31,
+        "rejected": 0,
+        "unexpectedDisconnects": 0,
+        "reconnectSucceeded": 0
+      },
+      "latencies": {
+        "connect": {
+          "count": 31,
+          "minMs": 10.82,
+          "avgMs": 14.55,
+          "p50Ms": 14.19,
+          "p95Ms": 17.75,
+          "p99Ms": 21,
+          "maxMs": 21
+        },
+        "roomCreate": {
+          "count": 1,
+          "minMs": 49.11,
+          "avgMs": 49.11,
+          "p50Ms": 49.11,
+          "p95Ms": 49.11,
+          "p99Ms": 49.11,
+          "maxMs": 49.11
+        },
+        "playerJoin": {
+          "count": 30,
+          "minMs": 3.15,
+          "avgMs": 4.6,
+          "p50Ms": 4.47,
+          "p95Ms": 5.88,
+          "p99Ms": 6.15,
+          "maxMs": 6.15
+        },
+        "avatarUpdate": {
+          "count": 300,
+          "minMs": 6.55,
+          "avgMs": 87.76,
+          "p50Ms": 88.05,
+          "p95Ms": 154.86,
+          "p99Ms": 189.09,
+          "maxMs": 212.02
+        },
+        "submitAnswer": {
+          "count": 0,
+          "minMs": 0,
+          "avgMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "maxMs": 0
+        },
+        "resync": {
+          "count": 0,
+          "minMs": 0,
+          "avgMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "maxMs": 0
+        },
+        "questionTransition": {
+          "count": 0,
+          "minMs": 0,
+          "avgMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "maxMs": 0
+        },
+        "resultsDistribution": {
+          "count": 0,
+          "minMs": 0,
+          "avgMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "maxMs": 0
+        },
+        "reconnectRecovery": {
+          "count": 0,
+          "minMs": 0,
+          "avgMs": 0,
+          "p50Ms": 0,
+          "p95Ms": 0,
+          "p99Ms": 0,
+          "maxMs": 0
+        }
+      },
+      "integrity": {
+        "answersSentInTime": 0,
+        "answersAccepted": 0,
+        "answersRejectedExpected": 0,
+        "answersLost": 0,
+        "answersDuplicate": 0,
+        "incorrectScores": 0,
+        "rankingInconsistencies": 0,
+        "unexpectedSkips": 0,
+        "crossRoomEvents": 0,
+        "desyncedRevisions": 0
+      },
+      "traffic": {
+        "wsMessagesIn": 9858,
+        "wsMessagesOut": 332,
+        "wsBytesIn": 1736920,
+        "wsBytesOut": 23468,
+        "roomStateFullCount": 32,
+        "incrementalEventsCount": 9795,
+        "requestRoomStateCount": 0,
+        "httpRequests": 2
+      },
+      "serverResources": {
+        "kvReads": 0,
+        "kvWrites": 0,
+        "kvDeletes": 0,
+        "alarmsExecuted": 0,
+        "maxOpenSockets": 0,
+        "rssInitialMb": 0,
+        "rssMaxMb": 0,
+        "rssFinalMb": 0,
+        "cpuAvgPct": 0
+      },
+      "notes": [],
+      "errors": []
+    }
+  }
+]
