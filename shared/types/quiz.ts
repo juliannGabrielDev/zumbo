@@ -118,6 +118,7 @@ export interface ServerGameState {
 	phaseStartedAt: number;
 	phaseEndsAt: number | null;
 	questionStartedAt: number;
+	eligiblePlayerIds?: string[];
 	answers: Record<string, PlayerAnswer>;
 	results: QuestionResult[];
 	lastPlayerResults: Record<string, PlayerQuestionResult>;

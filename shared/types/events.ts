@@ -1,4 +1,5 @@
 import type { Avatar } from './avatar';
+import type { Player } from './player';
 import type {
 	PlayerQuestionResult,
 	PublicQuestion,
@@ -21,7 +22,13 @@ export type GameErrorCode =
 	| 'INVALID_OPTION'
 	| 'ALREADY_ANSWERED'
 	| 'UNAUTHORIZED_ACTION'
-	| 'INVALID_GAME_PHASE';
+	| 'INVALID_GAME_PHASE'
+	| 'INVALID_INPUT'
+	| 'RATE_LIMITED'
+	| 'ROOM_FULL'
+	| 'NICKNAME_TAKEN'
+	| 'ROOM_NOT_FOUND'
+	| 'QUIZ_EMPTY';
 
 export type ClientEvent =
 	| { type: 'UPDATE_AVATAR'; avatar: Avatar }
@@ -43,6 +50,15 @@ export type ClientEvent =
 	}
 	| {
 		type: 'START_GAME';
+	}
+	| {
+		type: 'PLAY_AGAIN';
+	}
+	| {
+		type: 'RETURN_TO_LOBBY';
+	}
+	| {
+		type: 'REQUEST_ROOM_STATE';
 	}
 	| {
 		type: 'SUBMIT_ANSWER';
@@ -71,6 +87,35 @@ export type ServerEvent =
 	| {
 		type: 'ROOM_STATE';
 		room: RoomState;
+	}
+	| {
+		type: 'ROOM_PLAYER_JOINED';
+		revision: number;
+		player: Player;
+	}
+	| {
+		type: 'ROOM_PLAYER_LEFT';
+		revision: number;
+		playerId: string;
+		removed: boolean;
+	}
+	| {
+		type: 'ROOM_PLAYER_AVATAR_UPDATED';
+		revision: number;
+		playerId: string;
+		avatar: Avatar;
+	}
+	| {
+		type: 'ROOM_PLAYER_CONNECTION';
+		revision: number;
+		playerId: string;
+		connected: boolean;
+	}
+	| {
+		type: 'ROOM_HOST_CONNECTION';
+		revision: number;
+		hostConnected: boolean;
+		expiresAt: number | null;
 	}
 	| {
 		type: 'HOST_AUTHENTICATED';
@@ -169,4 +214,3 @@ export type ServerEvent =
 		message: string;
 		code?: GameErrorCode;
 	};
-

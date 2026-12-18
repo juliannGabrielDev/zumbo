@@ -13,4 +13,6 @@ export interface RoomState {
 	hostConnected: boolean;
 	createdAt: number;
 	expiresAt: number | null;
+	/** Monotonic revision incremented on every room state mutation for incremental sync. */
+	revision?: number;
 }

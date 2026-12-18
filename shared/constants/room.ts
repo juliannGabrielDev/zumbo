@@ -2,3 +2,6 @@ export const PLAYER_RECONNECT_TIMEOUT_MS = 60_000;
 export const HOST_DISCONNECT_TIMEOUT_MS = 600_000;
 export const FINISHED_ROOM_TIMEOUT_MS = 900_000;
 export const MAX_PLAYERS = 30;
+export const NICKNAME_MIN_LENGTH = 2;
+export const NICKNAME_MAX_LENGTH = 20;
+export const NICKNAME_MAX_RAW_LENGTH = 64;
